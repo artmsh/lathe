@@ -3,7 +3,9 @@
 <p align="center">
   <b>Stage:</b> beta · <b>Target:</b> personal fork, published as-is · <b>License:</b> <a href="LICENSE">MIT</a>
   <br>
-  <a href="#install">Install</a> · <a href="#usage">Usage</a> · <a href="#serving">Serving</a> · <a href="AGENTS.md">Architecture</a> · <a href="https://github.com/devenjarvis/lathe">Upstream</a>
+  <a href="https://github.com/artmsh/lathe/actions/workflows/ci.yml"><img src="https://github.com/artmsh/lathe/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <br>
+  <a href="#install">Install</a> · <a href="#usage">Usage</a> · <a href="#comparison">Comparison</a> · <a href="#serving">Serving</a> · <a href="AGENTS.md">Architecture</a> · <a href="https://github.com/devenjarvis/lathe">Upstream</a>
 </p>
 
 <p align="center">
@@ -15,15 +17,47 @@
 <p align="center"><sub>Demo tutorial served by this checkout; regenerate with <a href="docs/img/capture.sh">docs/img/capture.sh</a>.</sub></p>
 
 > [!WARNING]
-> **Beta.** This fork has no releases, changelog or compatibility promise of its own, so you build it from `main`, and flags, metadata fields and skills can change from one commit to the next. All 384 Go test functions and the CI gate (`mage check`) pass on the current `main`, and the fork's owner runs `lathe serve` from it as a systemd service on NixOS. No exit criterion is published: upstream is at v0.5.0 and states no 1.0 criteria.
+> **Beta.** This fork has no releases, changelog or compatibility promise of its own, so you build it from `main`, and flags, metadata fields and skills can change from one commit to the next. All 385 Go test functions and the CI gate (`mage check`) pass on the current `main`, and the fork's owner runs `lathe serve` from it as a systemd service on NixOS. No exit criterion is published: upstream is at v0.5.0 and states no 1.0 criteria.
 
-This is a fork of [devenjarvis/lathe](https://github.com/devenjarvis/lathe) that branches from upstream's v0.5.0 release. It adds onboarding guides for existing repositories with a git-based drift check, an inline corrector in the reader, `serve` flags for running behind a reverse proxy, the `principal` voice and Nix packaging. It does not carry upstream's work after v0.5.0, such as the desktop app and the hosted agent. The upstream author's account of why Lathe exists and how it handles hallucinations is in the [upstream README](https://github.com/devenjarvis/lathe#why-does-this-exist).
+## Rationale
 
-## Scope
+Upstream [Lathe](https://github.com/devenjarvis/lathe) writes a tutorial on a topic you name and
+serves it in a local reader; its author explains why it exists, and how it handles
+hallucinations, in the [upstream README](https://github.com/devenjarvis/lathe#why-does-this-exist).
+This fork needed two things upstream does not do: guides to repositories the owner already works
+in that notice when the code moves on, and a reader that runs as a service behind a reverse
+proxy instead of on one machine's loopback. Upstream's work after v0.5.0 went to a desktop app
+and a hosted agent panel, so the fork branches from the v0.5.0 release and keeps the CLI and the
+browser reader.
 
-- **For:** developers who learn a new domain by typing the code themselves and want an LLM to write the tutorial, then answer questions, verify and extend it, from Claude Code, Cursor, Codex, Gemini CLI, opencode, Cline, Windsurf or Antigravity.
-- **Not for:** publishing tutorials to other people, which upstream rules out, or anyone who wants released binaries, the desktop app or upstream's later features; use [upstream](https://github.com/devenjarvis/lathe) for those.
-- **Support:** personal fork, published as-is. Issues are disabled here, and upstream's tracker covers upstream's code, not the fork-only features.
+## Features
+
+- Nine skills, embedded in the binary, install into Claude Code, Cursor, Codex, Gemini CLI,
+  opencode, Cline, Windsurf or Antigravity with `lathe skills install`.
+- `/lathe-onboard` writes a guide to an existing repository with code excerpts pinned to a
+  commit, and `lathe drift` classifies each excerpt as `ok`, `moved`, `renamed`, `changed` or
+  `broken` against `HEAD`.
+- `/lathe-verify` follows a tutorial in a scratch directory and records `verified`, `failed` or
+  `skipped` on it.
+- The reader has an inline corrector for a text selection, and `lathe serve` runs behind a
+  reverse proxy with `--bind` and `--public-origin`.
+- The binary never runs a model: its only subprocesses are `git` and the browser opener.
+
+## Comparison
+
+Compared with upstream `main` at `81d03e6` (2026-11-07); its latest release is v0.5.0.
+
+| | This fork | [Upstream](https://github.com/devenjarvis/lathe) |
+|---|---|---|
+| Guides to existing repositories | `/lathe-onboard`, `lathe drift` | no |
+| `serve` behind a proxy | `--bind`, `--public-origin` | no `--bind` or `--public-origin` |
+| Agent in the reader | `/lathe-work` loop | hosted agent panel over ACP (experimental), and `/lathe-work` |
+| Desktop app | no | macOS app, signed and notarized |
+| Only on one side | `/lathe-correct`, `/lathe-onboard`, `principal` voice | `/lathe-check`, `/lathe-shelf` |
+| Install | build from source with Go 1.25, or `package.nix` | Homebrew cask, `install.sh`, `go install` with Go 1.26+ |
+
+Upstream is the better choice for released binaries, the desktop app and its features after
+v0.5.0.
 
 ## Install
 
@@ -114,8 +148,18 @@ Tutorials live in `~/.lathe/tutorials/<slug>/` as `metadata.json` plus one markd
 | `--tutorials-dir` | `~/.lathe/tutorials` | Library to serve; overrides `$LATHE_TUTORIALS_DIR`; must exist |
 
 ```sh
-lathe serve --bind 0.0.0.0 --public-origin https://lathe.lan --tutorials-dir /srv/tutorials
+lathe serve --bind 0.0.0.0 --public-origin https://lathe.example.com --tutorials-dir /srv/tutorials
 ```
+
+## Scope
+
+For developers who learn a new domain by typing the code themselves and want an LLM to write the
+tutorial, then answer questions, verify and extend it, from Claude Code, Cursor, Codex, Gemini
+CLI, opencode, Cline, Windsurf or Antigravity. Not for publishing tutorials to other people,
+which upstream rules out, or for anyone who wants released binaries, the desktop app or
+upstream's later features (see [Comparison](#comparison)). Personal fork, published as-is:
+issues are disabled here, and upstream's tracker covers upstream's code, not the fork-only
+features.
 
 ## Limitations
 
