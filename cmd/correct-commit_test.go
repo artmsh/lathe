@@ -14,7 +14,7 @@ func TestCorrectCommitResetsStatus(t *testing.T) {
 	for _, from := range []store.Status{store.StatusVerified, store.StatusFailed, store.StatusSkipped} {
 		t.Run(string(from), func(t *testing.T) {
 			homeDir := t.TempDir()
-			t.Setenv("HOME", homeDir)
+			setHome(t, homeDir)
 			// writeTutorial writes part-01.md itself; overwrite it to stand in for
 			// the edit the /lathe-correct skill would have just made.
 			tutDir := writeTutorial(t, homeDir, "test-slug", from, []string{"part-01.md"})
@@ -39,7 +39,7 @@ func TestCorrectCommitResetsStatus(t *testing.T) {
 
 func TestCorrectCommitInvalidatesCodeSnapshotAndChecks(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	tutDir := writeTutorial(t, homeDir, "test-slug", store.StatusVerified, []string{"part-01.md"})
 	codeDir := filepath.Join(tutDir, store.CodeDirName)
 	if err := os.Mkdir(codeDir, 0755); err != nil {
@@ -66,7 +66,7 @@ func TestCorrectCommitRefusesWhileInFlight(t *testing.T) {
 	for _, status := range []store.Status{store.StatusVerifying, store.StatusExtending} {
 		t.Run(string(status), func(t *testing.T) {
 			homeDir := t.TempDir()
-			t.Setenv("HOME", homeDir)
+			setHome(t, homeDir)
 			writeTutorial(t, homeDir, "test-slug", status, []string{"part-01.md"})
 			if err := correctCommitCmd.RunE(correctCommitCmd, []string{"test-slug", "part-01.md"}); err == nil {
 				t.Fatalf("correct-commit while %s: want an error, got nil", status)
@@ -77,7 +77,7 @@ func TestCorrectCommitRefusesWhileInFlight(t *testing.T) {
 
 func TestCorrectCommitRejectsBadArgs(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	writeTutorial(t, homeDir, "test-slug", store.StatusVerified, []string{"part-01.md"})
 
 	t.Run("missing part file", func(t *testing.T) {

@@ -73,7 +73,7 @@ func TestStoreCmdOnboardingRequiresTheRepoTriple(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "part-01.md"), []byte("# Hi"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	resetOnboardingStoreFlags(t)
 
 	storeKind = "onboarding"
@@ -89,7 +89,7 @@ func TestStoreCmdRejectsUnknownKind(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "part-01.md"), []byte("# Hi"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	resetOnboardingStoreFlags(t)
 
 	storeKind = "guide"
@@ -104,7 +104,7 @@ func TestStoreCmdRecordsOnboardingPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	resetOnboardingStoreFlags(t)
 
 	storeKind = "onboarding"

@@ -92,7 +92,7 @@ func runDrift(t *testing.T, slug string) (string, error) {
 
 func TestDriftCleanLeavesStatusAlone(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, sha := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", repoDir, sha, store.StatusVerified)
 	resetDriftFlags(t)
@@ -126,7 +126,7 @@ func TestDriftCleanLeavesStatusAlone(t *testing.T) {
 
 func TestDriftChangedFlipsToStale(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, sha := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", repoDir, sha, store.StatusVerified)
 	resetDriftFlags(t)
@@ -165,7 +165,7 @@ func TestDriftInsertionAboveIsMovedNotStale(t *testing.T) {
 	// The false-positive test: a blank line inserted above the anchored range
 	// must report moved and leave status alone.
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, sha := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", repoDir, sha, store.StatusVerified)
 	resetDriftFlags(t)
@@ -194,7 +194,7 @@ func TestDriftInsertionAboveIsMovedNotStale(t *testing.T) {
 
 func TestDriftRevertReturnsStaleToUnverified(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, sha := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", repoDir, sha, store.StatusVerified)
 	resetDriftFlags(t)
@@ -222,7 +222,7 @@ func TestDriftRevertReturnsStaleToUnverified(t *testing.T) {
 
 func TestDriftUnknownPinExitsNonZeroAndLeavesStatus(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, _ := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", repoDir,
 		"0000000000000000000000000000000000000000", store.StatusVerified)
@@ -247,7 +247,7 @@ func TestDriftSkipsInFlightStatuses(t *testing.T) {
 	for _, status := range []store.Status{store.StatusVerifying, store.StatusExtending} {
 		t.Run(string(status), func(t *testing.T) {
 			home := t.TempDir()
-			t.Setenv("HOME", home)
+			setHome(t, home)
 			repoDir, sha := newDriftRepo(t)
 			tutDir := writeOnboarding(t, home, "example-onboarding", repoDir, sha, status)
 			resetDriftFlags(t)
@@ -270,7 +270,7 @@ func TestDriftSkipsInFlightStatuses(t *testing.T) {
 
 func TestDriftJSONOutput(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, sha := newDriftRepo(t)
 	writeOnboarding(t, home, "example-onboarding", repoDir, sha, store.StatusUnverified)
 	resetDriftFlags(t)
@@ -291,7 +291,7 @@ func TestDriftJSONOutput(t *testing.T) {
 
 func TestDriftRejectsNonOnboardingTutorial(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	writeTutorial(t, home, "plain-tutorial", store.StatusUnverified, []string{"part-01.md"})
 	resetDriftFlags(t)
 
@@ -302,7 +302,7 @@ func TestDriftRejectsNonOnboardingTutorial(t *testing.T) {
 
 func TestDriftRepoPathFlagWins(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	repoDir, sha := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", repoDir, sha, store.StatusUnverified)
 	// Point the recorded path somewhere useless, the way a copied ~/.lathe would.
@@ -321,7 +321,7 @@ func TestDriftRepoPathFlagWins(t *testing.T) {
 
 func TestDriftUnresolvableRepoNamesTheCommandToRun(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	_, sha := newDriftRepo(t)
 	tutDir := writeOnboarding(t, home, "example-onboarding", filepath.Join(home, "gone"), sha, store.StatusVerified)
 	resetDriftFlags(t)
