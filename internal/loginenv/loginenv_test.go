@@ -50,15 +50,32 @@ func fakeShell(t *testing.T, body string) (shell, argsFile string) {
 	return shell, argsFile
 }
 
+// fixtureEnv makes env available even when the fixture replaces PATH. Nix
+// build sandboxes provide env in the store instead of /usr/bin.
+func fixtureEnv(t *testing.T) string {
+	t.Helper()
+	env, err := exec.LookPath("env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(env, filepath.Join(dir, "env")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LATHE_TEST_ENV_DIR", dir)
+	return dir
+}
+
 func TestPrepareMergesLoginPathAndAgentPath(t *testing.T) {
 	shell, argsFile := fakeShell(t, `
 echo "Welcome back! __LATHE_ENV_BEGIN_ not a real marker"
 printf 'motd without newline'
-export PATH=/login/nvm/bin:/opt/homebrew/bin:/usr/bin:/bin
+export PATH="/login/nvm/bin:/opt/homebrew/bin:/usr/bin:/bin:$LATHE_TEST_ENV_DIR"
 export NVM_DIR=/home/u/.nvm
 export ANTHROPIC_API_KEY=from-login
 export PS1='junk$ '`)
-	env := fakeEnv{"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "ANTHROPIC_API_KEY": "from-launcher"}
+	envDir := fixtureEnv(t)
+	env := fakeEnv{"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:" + envDir, "ANTHROPIC_API_KEY": "from-launcher"}
 	rep, err := env.opts(Options{
 		Shell:     shell,
 		GOOS:      "darwin",
@@ -67,7 +84,7 @@ export PS1='junk$ '`)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	want := "/custom/agents:/opt/homebrew/bin:/login/nvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	want := "/custom/agents:/opt/homebrew/bin:/login/nvm/bin:/usr/bin:/bin:" + envDir + ":/usr/sbin:/sbin"
 	if env["PATH"] != want {
 		t.Errorf("PATH = %q\nwant  %q", env["PATH"], want)
 	}
@@ -189,8 +206,9 @@ func TestProbeTimeoutKillsTheProcessGroup(t *testing.T) {
 func TestPrepareFallsBackToPlainLoginShell(t *testing.T) {
 	// An interactive rc file that exits before the command runs.
 	shell, argsFile := fakeShell(t, `case "$1" in -i) echo "bye from .zshrc"; exit 3;; esac
-export PATH=/login/bin:/usr/bin`)
-	env := fakeEnv{"PATH": "/usr/bin"}
+export PATH="/login/bin:/usr/bin:$LATHE_TEST_ENV_DIR"`)
+	envDir := fixtureEnv(t)
+	env := fakeEnv{"PATH": "/usr/bin:" + envDir}
 	rep, err := env.opts(Options{Shell: shell, GOOS: "linux"}).Prepare(context.Background())
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -198,7 +216,7 @@ export PATH=/login/bin:/usr/bin`)
 	if rep.Interactive {
 		t.Error("Interactive = true, want the -l fallback")
 	}
-	if env["PATH"] != "/login/bin:/usr/bin" {
+	if env["PATH"] != "/login/bin:/usr/bin:"+envDir {
 		t.Errorf("PATH = %q", env["PATH"])
 	}
 	// Only the fallback records its flags: the -i run exits in body first.
