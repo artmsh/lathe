@@ -53,6 +53,10 @@ var correctCommitCmd = &cobra.Command{
 			return fmt.Errorf("cannot record a correction to %q while it is %s", slug, tut.Status)
 		}
 
+		if err := store.ClearVerificationArtifacts(tutDir); err != nil {
+			return err
+		}
+
 		// A corrected part is no longer covered by whatever verification preceded
 		// it, so the tutorial drops back to unverified.
 		tut.Status = store.StatusUnverified

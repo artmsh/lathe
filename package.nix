@@ -19,10 +19,10 @@
   #   pkgs.callPackage "${src}/package.nix" { rev = "<full sha>"; }
   rev ? "",
   date ? "",
-  # The last release tag plus `-unstable`: this tree is ahead of v0.5.0 and
-  # claiming to *be* v0.5.0 would misreport what `lathe --version` is running.
+  # The last release tag plus `-unstable`: this tree is ahead of v0.6.0 and
+  # claiming to *be* v0.6.0 would misreport what `lathe --version` is running.
   # Bump on release.
-  version ? "0.5.0-unstable",
+  version ? "0.6.0-unstable",
 }:
 
 buildGoModule {
@@ -34,10 +34,9 @@ buildGoModule {
   # ordinary tracked content and comes along.
   src = lib.cleanSource ./.;
 
-  vendorHash = "sha256-3QV/ocKpCu2cmefLBCf4ZAAgFbN3500To5qpMinm+uM=";
+  vendorHash = "sha256-yA4FB2e0kaj2Fq1zGRNM/C5pWhhOCT6VU3Y/KpicxL8=";
 
-  # No cgo anywhere in the tree; turning it off makes the output static and
-  # keeps the closure free of the host libc.
+  # Build the CLI without the optional Wails desktop build tags or cgo.
   env.CGO_ENABLED = 0;
 
   ldflags = [

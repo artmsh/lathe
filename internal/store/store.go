@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devenjarvis/lathe/internal/config"
+	"github.com/devenjarvis/lathe/internal/voice"
 )
 
 // StoreOptions carries the optional metadata captured at store time. All fields
@@ -18,8 +19,9 @@ import (
 // struct (rather than a long positional signature) lets callers set only what
 // they have and keeps call sites readable as the captured set grows.
 type StoreOptions struct {
+	Title   string   // display title; defaults to the slug, title-cased
 	Tags    []string // search tags (NormalizeTags)
-	Sources []string // research-trail URLs (NormalizeSources)
+	Sources []Source // research-trail entries (NormalizeSources)
 	Repo    string   // git remote the tutorial was written for (NormalizeRepo)
 	Branch  string   // branch the tutorial targets (only meaningful with Repo)
 	Tools   []Tool   // languages/tools + versions (NormalizeTools)
@@ -35,6 +37,10 @@ type StoreOptions struct {
 	// are required (alongside Repo) when Kind is KindOnboarding.
 	RepoCommit string
 	RepoPath   string
+	// Slug, when set, stores into this slug instead of the one derived from
+	// the source dir's name. The scoped store of a hosted new-tutorial run
+	// (`lathe mcp --slug <slug> --new`) uses it to fill its reservation.
+	Slug string
 }
 
 // ErrOnboardingRepoRequired is returned when an onboarding guide is stored
@@ -54,6 +60,9 @@ func Store(srcPath string, opts StoreOptions) (*Tutorial, error) {
 	// namespaces the temp dir). Strip it so the prefix doesn't leak into the
 	// stored slug — and from there into the derived title.
 	slug = strings.TrimPrefix(slug, "lathe-")
+	if opts.Slug != "" {
+		slug = opts.Slug
+	}
 
 	kind := opts.Kind
 	if kind == "" {
@@ -73,6 +82,9 @@ func Store(srcPath string, opts StoreOptions) (*Tutorial, error) {
 		return nil, err
 	}
 
+	if err := validateLibrarySlug(tutorialsDir, slug); err != nil {
+		return nil, err
+	}
 	destDir := filepath.Join(tutorialsDir, slug)
 	if err := copyDir(srcPath, destDir); err != nil {
 		return nil, fmt.Errorf("copy tutorial: %w", err)
@@ -84,6 +96,14 @@ func Store(srcPath string, opts StoreOptions) (*Tutorial, error) {
 	// content. Drop it on (re-)store.
 	if err := os.Remove(filepath.Join(destDir, "progress.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("clear stale progress: %w", err)
+	}
+	if err := ClearVerificationArtifacts(destDir); err != nil {
+		return nil, err
+	}
+	// A hosted run's progress (writing.json) described the run, not the
+	// stored tutorial.
+	if err := os.Remove(filepath.Join(destDir, WritingFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("clear writing progress: %w", err)
 	}
 
 	parts := detectParts(destDir)
@@ -104,9 +124,17 @@ func Store(srcPath string, opts StoreOptions) (*Tutorial, error) {
 		storedKind = ""
 	}
 
+	// Snapshot the voice for both CLI and MCP stores, so a custom spec travels
+	// with the tutorial. Keep historical names even if their spec is gone.
+	spec := strings.TrimSpace(opts.VoiceSpec)
+	if opts.Voice != "" && spec == "" {
+		if v, err := voice.Resolve(opts.Voice); err == nil {
+			spec = v.Body()
+		}
+	}
 	t := &Tutorial{
 		Slug:       slug,
-		Title:      SlugToTitle(slug),
+		Title:      titleFor(slug, opts.Title),
 		Topic:      slug,
 		Created:    time.Now().UTC(),
 		Status:     StatusUnverified,
@@ -120,7 +148,7 @@ func Store(srcPath string, opts StoreOptions) (*Tutorial, error) {
 		Tools:      NormalizeTools(opts.Tools),
 		Sources:    NormalizeSources(opts.Sources),
 		Voice:      NormalizeVoice(opts.Voice),
-		VoiceSpec:  strings.TrimSpace(opts.VoiceSpec),
+		VoiceSpec:  spec,
 		Model:      NormalizeModel(opts.Model),
 	}
 
@@ -188,31 +216,6 @@ func detectParts(dir string) []string {
 	return parts
 }
 
-func Delete(slug string) error {
-	if slug == "" || slug == "." || slug == ".." || strings.ContainsAny(slug, `/\`) {
-		return fmt.Errorf("invalid slug: %q", slug)
-	}
-	tutorialsDir, err := config.TutorialsDir()
-	if err != nil {
-		return err
-	}
-	target := filepath.Join(tutorialsDir, slug)
-	if !strings.HasPrefix(target, tutorialsDir+string(filepath.Separator)) {
-		return fmt.Errorf("invalid slug: %q", slug)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("tutorial %q not found", slug)
-		}
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("not a tutorial directory: %q", slug)
-	}
-	return os.RemoveAll(target)
-}
-
 // NormalizeTags cleans a tag list: trims surrounding whitespace, lowercases,
 // drops empties, and removes duplicates while preserving first-seen order.
 // Returns nil for an all-empty input so it stays omitempty in metadata.json.
@@ -233,23 +236,32 @@ func NormalizeTags(tags []string) []string {
 	return out
 }
 
-// NormalizeSources cleans a source-URL list: trims surrounding whitespace,
-// drops empties, and removes duplicates while preserving first-seen order.
-// Unlike NormalizeTags it does NOT lowercase — URLs are case-sensitive (paths,
-// query strings, and fragments can all carry meaning). Returns nil for an
-// all-empty input so it stays omitempty in metadata.json.
-func NormalizeSources(sources []string) []string {
-	seen := make(map[string]struct{}, len(sources))
-	var out []string
+// NormalizeSources cleans a research trail: trims surrounding whitespace from
+// each title and URL, drops entries with no URL, and removes duplicate URLs
+// while preserving first-seen order. Unlike NormalizeTags it does NOT lowercase
+// — URLs are case-sensitive (paths, query strings, and fragments can all carry
+// meaning). Returns nil for an all-empty input so it stays omitempty in
+// metadata.json.
+//
+// A duplicate URL carrying a title fills in an earlier untitled entry instead
+// of being dropped: a source first recorded as a bare URL can be named later,
+// which is exactly what an extend does when it re-consults the same page.
+func NormalizeSources(sources []Source) []Source {
+	position := make(map[string]int, len(sources))
+	var out []Source
 	for _, s := range sources {
-		s = strings.TrimSpace(s)
-		if s == "" {
+		s.Title = strings.TrimSpace(s.Title)
+		s.URL = strings.TrimSpace(s.URL)
+		if s.URL == "" {
 			continue
 		}
-		if _, ok := seen[s]; ok {
+		if i, ok := position[s.URL]; ok {
+			if out[i].Title == "" {
+				out[i].Title = s.Title
+			}
 			continue
 		}
-		seen[s] = struct{}{}
+		position[s.URL] = len(out)
 		out = append(out, s)
 	}
 	return out
@@ -360,6 +372,16 @@ func NormalizeModel(model string) string {
 // metadata.json.
 func NormalizeCommit(sha string) string {
 	return strings.ToLower(strings.TrimSpace(sha))
+}
+
+// titleFor picks a tutorial's display name: the title given at store time when
+// there is one, else the slug, title-cased. A series whose name is more than its
+// slug, such as "Shuffling A Deck: Hands, Python, And C", sets it explicitly.
+func titleFor(slug, explicit string) string {
+	if title := strings.TrimSpace(explicit); title != "" {
+		return title
+	}
+	return SlugToTitle(slug)
 }
 
 func SlugToTitle(slug string) string {

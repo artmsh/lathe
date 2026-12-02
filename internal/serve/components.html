@@ -13,25 +13,111 @@
 {{define "head"}}
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" type="image/svg+xml" href="/_static/favicon.svg">
+  <link rel="icon" type="image/svg+xml" href="{{asset "favicon.svg"}}">
+  <!-- A diagram's source is not a fallback. Without scripting the loader cannot
+       mark the block, so hide it here and let the renderer's own <noscript> note
+       stand in for it, next to the prose that carries the same content. -->
+  <noscript><style>.mermaid{display:none}</style></noscript>
+  {{- $p := prefs}}
   <script>
+    // The theme comes from the Settings page's appearance (config.json, so
+    // every window agrees). Before the reader ever picks one it falls back to
+    // the old per-browser toggle in localStorage, then the system setting.
     (function(){
-      try {
-        var saved = localStorage.getItem('lathe-theme');
-        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        var theme = saved || (prefersDark ? 'dark' : 'light');
-        document.documentElement.setAttribute('data-theme', theme);
-      } catch (e) {}
+      var root = document.documentElement;
+      var P = {{$p.JS}};
+      function dark(){ return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
+      function themeFor(a){
+        if (a === 'light' || a === 'dark') return a;
+        var saved = null;
+        if (a !== 'system') { try { saved = localStorage.getItem('lathe-theme'); } catch (e) {} }
+        return saved || (dark() ? 'dark' : 'light');
+      }
+      function apply(p){
+        for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k)) P[k] = p[k];
+        var t = themeFor(P.appearance);
+        if (root.getAttribute('data-theme') !== t) {
+          root.setAttribute('data-theme', t);
+          document.querySelectorAll('[data-theme-toggle] .label').forEach(function(l){ l.textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; });
+          document.dispatchEvent(new CustomEvent('lathe:themechange', {detail: {theme: t}}));
+        }
+        if (p.text_size) root.style.fontSize = P.scale[P.text_size] || '';
+        if (p.line_width) root.style.setProperty('--measure', P.measure[P.line_width] || '');
+      }
+      try { root.setAttribute('data-theme', themeFor(P.appearance)); } catch (e) {}
+      var chan = null;
+      try { chan = new BroadcastChannel('lathe-settings'); } catch (e) {}
+      // Another window saved a setting: apply it here too.
+      if (chan) chan.onmessage = function(ev){ if (ev.data) apply(ev.data); };
+      if (window.matchMedia) {
+        var mq = window.matchMedia('(prefers-color-scheme: dark)');
+        var follow = function(){ apply({}); };
+        if (mq.addEventListener) mq.addEventListener('change', follow); else if (mq.addListener) mq.addListener(follow);
+      }
+      // save stores settings keys in config.json and applies them in every
+      // open window. It resolves to the saved settings.
+      function save(patch){
+        return fetch('/-/settings', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+          body: JSON.stringify(patch)
+        }).then(function(r){
+          if (!r.ok) return r.text().then(function(t){ throw new Error((t || ('HTTP ' + r.status)).trim()); });
+          return r.json();
+        }).then(function(st){
+          var live = {appearance: st.appearance, text_size: st.text_size, line_width: st.line_width};
+          apply(live);
+          if (chan) { try { chan.postMessage(live); } catch (e) {} }
+          return st;
+        });
+      }
+      function step(dir){
+        var i = P.sizes.indexOf(P.text_size);
+        if (i < 0) i = P.sizes.indexOf('default');
+        var next = dir === 0 ? 'default' : P.sizes[Math.max(0, Math.min(P.sizes.length - 1, i + dir))];
+        if (next !== P.text_size) save({text_size: next}).catch(function(){});
+      }
+      // Settings is a page of this window, in the app as in a browser.
+      function openSettings(tab){
+        var path = '/-/settings' + (tab ? '#' + tab : '');
+        if (location.pathname === '/-/settings') {
+          // Swap tabs without a history entry, so Back still leaves Settings.
+          if (tab && location.hash !== '#' + tab) {
+            history.replaceState(null, '', '#' + tab);
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+          }
+        } else {
+          location.href = path;
+        }
+      }
+      window.lathePrefs = {save: save, apply: apply, step: step, openSettings: openSettings, current: function(){ return P; }};
+      // Keep the old toggle's key in step, for the fallback above.
+      window.latheSaveAppearance = function(theme){
+        try { localStorage.setItem('lathe-theme', theme); } catch (e) {}
+        save({appearance: theme}).catch(function(){});
+      };
+      // ⌘, and ⌘+ / ⌘− / ⌘0 are in the shortcut registry (internal/shortcuts,
+      // shortcuts.js), which calls openSettings and step.
     })();
   </script>
   <style>{{.CSS}}{{.HighlightCSS}}</style>
+  {{/* The reading size and measure apply without scripts too. */}}
+  <style id="lathePrefs">html{font-size:{{$p.FontSize}}}:root{--measure:{{$p.Measure}}}</style>
 {{end}}
+
+{{/* settingsLink — a link to the Settings page (or one of its tabs, with
+     "#agent" etc. as the argument). */}}
+{{define "settingsLink"}}<a class="settings-link" href="/-/settings{{if .}}#{{.}}{{end}}">{{if eq . "agent"}}Agent settings…{{else}}Settings{{end}}</a>{{end}}
 
 {{/* badge — renders a quiet status marker: a colored dot + a muted serif label
      (no emoji). Dot (.) is a store.Status. Unverified (and any unknown value)
      renders nothing — the calm default — matching the terminal statusBadge in
      cmd/list.go. The outer class="badge <status>" is a CSS + test hook; the
      dot color comes from the per-status .badge-dot rules in styles.css. */}}
+{{/* print — a decorative linocut print (styles.css .print); . is the print's
+     name: "spindle" (still) or "turning" (animated). */}}
+{{define "print"}}<span class="print print-{{.}}" aria-hidden="true"></span>{{end}}
+
 {{define "badge"}}
 {{- if eq . "verified"}}<span class="badge verified"><span class="badge-dot"></span>Verified</span>
 {{- else if eq . "verifying"}}<span class="badge verifying"><span class="badge-dot"></span>Verifying…</span>
@@ -39,15 +125,17 @@
 {{- else if eq . "skipped"}}<span class="badge skipped"><span class="badge-dot"></span>Skipped</span>
 {{- else if eq . "extending"}}<span class="badge extending"><span class="badge-dot"></span>Extending…</span>
 {{- else if eq . "stale"}}<span class="badge stale"><span class="badge-dot"></span>Stale</span>
+{{- else if eq . "writing"}}<span class="badge writing"><span class="badge-dot"></span>Writing…</span>
 {{- end}}
 {{end}}
 
-{{/* themeToggle — the dark-mode button. JS attaches to every [data-theme-toggle]
-     element, so the sidebar, bottom dock, and list-page copies all stay in
-     sync. The empty .label is filled in by JS ("Dark mode" / "Light mode"). */}}
+{{/* themeToggle — the dark-mode button, a ☀/☾ icon. JS attaches to every
+     [data-theme-toggle] element, so the sidebar, bottom dock, and list-page
+     copies all stay in sync. The visually hidden .label is filled in by JS
+     ("Dark mode" / "Light mode"). */}}
 {{define "themeToggle"}}
-  <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle dark mode">
-    <span class="icon icon-light">☀</span><span class="icon icon-dark">☾</span>
+  <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle dark mode" title="Switch between light and dark">
+    <svg class="icon icon-light" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="3.6" fill="currentColor"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="icon icon-dark" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false"><path d="M15.6 12.6A6.6 6.6 0 0 1 7.4 4.4a6.6 6.6 0 1 0 8.2 8.2Z" transform="translate(.86 -.86)" fill="currentColor"/></svg>
     <span class="label"></span>
   </button>
 {{end}}
@@ -55,9 +143,95 @@
 {{/* liveNudge — a one-time toast nudging the reader to start the /lathe-work
      loop for live mode. Included on both the list and reading pages (shared so
      "first boot" is once total, whichever page loads first). It only appears
-     when no worker is already connected and it has never been shown before
+     when no worker is connected, no agent is hosted (lathe serve --agent), and
+     it has never been shown before
      (localStorage), then fades after a few seconds. Self-contained markup +
      script so a single {{template "liveNudge"}} drops it into either page. */}}
+{{define "nativeLinks"}}
+{{/* Desktop app only: the window shows Lathe's own pages, so a link to
+     another site (tutorial sources, docs) opens in the system browser
+     instead of navigating the app away. Same-origin links are untouched. */}}
+<script>
+(function () {
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a) return;
+    var u;
+    try { u = new URL(a.href, location.href); } catch (_) { return; }
+    var external = (u.protocol === 'http:' || u.protocol === 'https:') ? u.origin !== location.origin : u.protocol === 'mailto:';
+    if (!external) return;
+    e.preventDefault();
+    fetch('/-/native/open-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: u.href })
+    }).catch(function () {});
+  });
+})();
+</script>
+{{end}}
+
+{{define "updateNotice"}}
+{{/* Desktop app only: the title bar's quiet update notice (updates.go,
+     internal/update). Notify-only: Download opens the release page in the
+     browser (nativeLinks), a Homebrew install gets the brew command to copy,
+     and once the app on disk is newer, Restart reopens it. × hides it until
+     the next version. Rendered only when the checker has something to say. */}}
+{{- with updateNotice}}
+<div class="update-notice" id="updateNotice" data-kind="{{.Kind}}" data-version="{{.Version}}" role="group" aria-label="Update">
+  <span class="update-notice-text">Lathe {{.Label}}<span class="update-notice-state"> is {{if eq .Kind "restart"}}ready{{else}}available{{end}}</span></span>
+  <span class="update-notice-sep" aria-hidden="true">·</span>
+  {{- if eq .Kind "restart"}}
+  <button type="button" class="update-notice-act" data-update-restart aria-label="Restart into Lathe {{.Label}}">Restart</button>
+  {{- else if eq .Kind "homebrew"}}
+  <span class="update-notice-run">Run <code>{{.Command}}</code></span>
+  <button type="button" class="update-notice-act" data-update-copy="{{.Command}}" aria-label="Copy {{.Command}}" title="Copy {{.Command}}">Copy<span class="update-notice-narrow"> brew command</span></button>
+  {{- else}}
+  <a class="update-notice-act" href="{{.URL}}" target="_blank" rel="noopener" aria-label="Download Lathe {{.Label}}">Download</a>
+  {{- end}}
+  <button type="button" class="update-notice-close" data-update-dismiss aria-label="Hide until the next version" title="Hide until the next version">×</button>
+  <span class="visually-hidden" role="status" aria-live="polite" data-update-status></span>
+</div>
+<script>
+(function () {
+  var box = document.getElementById('updateNotice');
+  if (!box) return;
+  var say = box.querySelector('[data-update-status]');
+  function post(action) {
+    return fetch('/-/native/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action, version: box.getAttribute('data-version') })
+    }).then(function (r) { if (!r.ok) throw new Error(r.status); });
+  }
+  box.addEventListener('click', function (e) {
+    var t = e.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-update-dismiss')) {
+      post('dismiss').then(function () { box.remove(); }, function () { box.remove(); });
+    } else if (t.hasAttribute('data-update-restart')) {
+      t.disabled = true;
+      t.textContent = 'Restarting…';
+      post('restart').catch(function () {
+        t.disabled = false;
+        t.textContent = 'Restart';
+        say.textContent = 'Could not restart. Quit Lathe and open it again.';
+      });
+    } else if (t.hasAttribute('data-update-copy')) {
+      var cmd = t.getAttribute('data-update-copy');
+      var label = t.innerHTML;
+      var done = function () { t.textContent = 'Copied'; say.textContent = 'Copied ' + cmd; setTimeout(function () { t.innerHTML = label; }, 1600); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cmd).then(done, function () {});
+      }
+    }
+  });
+})();
+</script>
+{{- end}}
+{{end}}
+
 {{define "liveNudge"}}
 <div id="liveNudge" class="live-nudge" role="status" hidden>
   <span class="live-nudge-dot" aria-hidden="true">●</span>
@@ -82,10 +256,11 @@
     fetch('/-/worker', {headers: {'Accept': 'application/json'}})
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(data){
-        // Mark seen regardless so it's a one-time nudge; skip showing it when a
-        // worker is already connected (they clearly know about live mode).
+        // Skip it when a worker is already connected or lathe serve hosts an
+        // agent (live mode is already on), without spending the one-time flag,
+        // so a later plain `lathe serve` can still show it once.
+        if (data && (data.connected || data.agent)) return;
         try { localStorage.setItem(KEY, '1'); } catch(e){}
-        if (data && data.connected) return;
         el.hidden = false;
         requestAnimationFrame(function(){ el.classList.add('show'); });
         hideTimer = setTimeout(dismiss, 7000);
@@ -102,11 +277,15 @@
      finished verify/extend into place without a full-page reload. Keeping the
      markup here means the page and the endpoint share one source of truth. */}}
 
-{{/* statusHeader — the article-header status badge plus the "Verified <date>"
-     provenance line. */}}
+{{/* statusHeader — the Verification cell of the article-header title block.
+     With a recorded date the badge carries it ("Verified <date>") so the status
+     is read once; unverified and failed add a jump link to the verify panel at
+     the end of the article, where the action lives. */}}
 {{define "statusHeader"}}
-{{- template "badge" .Tutorial.Status}}
-{{- if .VerifiedDate}}<p class="provenance verified-date">{{if eq .Tutorial.Status "skipped"}}Skipped{{else}}Verified{{end}} {{.VerifiedDate}}</p>{{end}}
+{{- if .VerifiedDate}}<span class="badge {{.Tutorial.Status}}{{if eq .Tutorial.Status "verified"}} badge-stamp{{end}}"><span class="badge-dot"></span><span class="verified-date">{{if eq .Tutorial.Status "skipped"}}Skipped{{else}}Verified{{end}} {{.VerifiedDate}}</span></span>
+{{- else if eq .Tutorial.Status "unverified"}}<span class="status-none">Not verified</span> <a class="status-jump" href="#{{if .Tutorial.IsOnboarding}}driftRegion{{else}}verifyRegion{{end}}">Verify it</a>
+{{- else}}{{template "badge" .Tutorial.Status}}{{if eq .Tutorial.Status "failed"}} <a class="status-jump" href="#{{if .Tutorial.IsOnboarding}}driftRegion{{else}}verifyRegion{{end}}">See what failed</a>{{end}}
+{{- end}}
 {{end}}
 
 {{/* verifySection — the failure callout plus the verifying-panel / verify-form. */}}
@@ -192,7 +371,7 @@
 {{- if .JustAddedPart}}
 <section class="extend-section">
   <h3>Part {{.JustAddedPart.Number}} is ready</h3>
-  <a class="btn btn-primary" href="/{{.Tutorial.Slug}}/{{.JustAddedPart.Slug}}">Read Part {{.JustAddedPart.Number}} →</a>
+  <a class="btn btn-primary" href="/{{.Tutorial.Slug}}/{{.JustAddedPart.Slug}}">Read Part {{.JustAddedPart.Number}} <span aria-hidden="true">→</span></a>
 </section>
 {{- else if eq .Tutorial.Status "extending"}}
 <section class="extend-section extending-panel">
@@ -209,4 +388,171 @@
   </form>
 </section>
 {{- end}}
+{{end}}
+
+{{/* shelfJobs — runs a shelf suggestion ("Sort my shelves…" in Settings,
+     "Suggest a split" on a shelf page) and shows its progress in place.
+     A button[data-shelf-job] POSTs data-action; its data-status names the
+     .shelf-job element that shows the run: the hosted agent's progress
+     (streamed from /-/acp/{id}/events: plan step or tool, a permission
+     prompt as the yellow .perm-card, Stop), a /lathe-work note, or the
+     command to paste. When the run is done the page reloads to show the
+     proposal. A .shelf-job[data-run-id] reattaches after a reload. */}}
+{{define "shelfJobs"}}
+<script>
+(function(){
+  function el(tag, cls, text){
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function post(url, body){
+    return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'Accept': 'application/json'}, body: JSON.stringify(body || {})})
+      .then(function(r){
+        if (!r.ok) return r.text().then(function(t){ throw new Error((t || ('HTTP ' + r.status)).replace(/^conflict: /, '').trim()); });
+        return r.status === 204 ? null : r.json();
+      });
+  }
+  function copyBtn(text){
+    var b = el('button', 'btn btn-sm btn-ghost', 'Copy');
+    b.type = 'button';
+    b.addEventListener('click', function(){
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(text).then(function(){ b.textContent = 'Copied'; setTimeout(function(){ b.textContent = 'Copy'; }, 1500); }, function(){});
+    });
+    return b;
+  }
+  function reloadBtn(){
+    var b = el('button', 'btn btn-sm btn-ghost', 'Reload');
+    b.type = 'button';
+    b.addEventListener('click', function(){ location.reload(); });
+    return b;
+  }
+  function setBusy(box, busy){
+    document.querySelectorAll('[data-shelf-job]').forEach(function(b){ b.disabled = busy; });
+    box.setAttribute('data-state', busy ? 'running' : 'idle');
+  }
+  // The command to paste (no agent) or a /lathe-work note.
+  function showFallback(box, data){
+    box.hidden = false;
+    box.textContent = '';
+    setBusy(box, false);
+    if (data.mode === 'queued') {
+      var q = el('p', 'shelf-job-line', 'Sent to your /lathe-work session. Reload this page when it says it is done. ');
+      q.appendChild(reloadBtn());
+      box.appendChild(q);
+      return;
+    }
+    if (data.notice) box.appendChild(el('p', 'shelf-job-note', data.notice));
+    box.appendChild(el('p', 'shelf-job-line', 'No agent is running here, so paste this into your coding agent. It records a proposal; reload this page when it is done.'));
+    var row = el('div', 'shelf-job-cmd');
+    row.appendChild(el('code', null, data.command));
+    row.appendChild(copyBtn(data.command));
+    row.appendChild(reloadBtn());
+    box.appendChild(row);
+  }
+  function showError(box, msg, command){
+    box.hidden = false;
+    box.textContent = '';
+    setBusy(box, false);
+    box.appendChild(el('p', 'shelf-job-error', msg));
+    if (command) {
+      var row = el('div', 'shelf-job-cmd');
+      row.appendChild(el('code', null, command));
+      row.appendChild(copyBtn(command));
+      box.appendChild(row);
+    }
+  }
+  function attach(box, runId){
+    box.hidden = false;
+    box.textContent = '';
+    setBusy(box, true);
+    var line = el('p', 'shelf-job-line');
+    line.appendChild(el('span', 'agent-dot', null)).setAttribute('aria-hidden', 'true');
+    var text = el('span', 'shelf-job-text', box.getAttribute('data-starting') || 'Your agent is working…');
+    text.setAttribute('role', 'status');
+    line.appendChild(text);
+    var stop = el('button', 'btn btn-sm btn-ghost shelf-job-stop', 'Stop');
+    stop.type = 'button';
+    stop.addEventListener('click', function(){ stop.disabled = true; post('/-/acp/' + encodeURIComponent(runId) + '/cancel').catch(function(){}); });
+    line.appendChild(stop);
+    box.appendChild(line);
+    var perms = el('div', 'shelf-job-perms');
+    box.appendChild(perms);
+    var plan = '';
+    var es = new EventSource('/-/acp/' + encodeURIComponent(runId) + '/events');
+    var handlers = {};
+    function on(type, fn){ handlers[type] = fn; }
+    es.onmessage = function(msg){
+      var d;
+      try { d = JSON.parse(msg.data); } catch (e) { return; }
+      if (handlers[d.type]) handlers[d.type](d);
+    };
+    es.onerror = function(){
+      // A finished run answers a reconnect with 204, which closes the
+      // stream: show whatever the page now has.
+      if (es.readyState === EventSource.CLOSED && box.getAttribute('data-state') === 'running') location.reload();
+    };
+    on('plan', function(d){
+      var cur = null;
+      (d.entries || []).forEach(function(p){ if (!cur && p.status === 'in_progress') cur = p; });
+      if (cur) { plan = cur.content; text.textContent = plan + '…'; }
+    });
+    on('tool', function(d){ if (d.title) text.textContent = (plan ? plan + ' · ' : '') + d.title; });
+    on('permission', function(d){
+      var card = el('div', 'perm-card');
+      card.setAttribute('data-perm', d.id);
+      card.appendChild(el('p', 'perm-kicker', 'Your agent asks'));
+      card.appendChild(el('p', 'perm-ask', d.title || 'Allow this step?'));
+      if (d.input) { var pre = el('pre', 'perm-cmd'); pre.appendChild(el('code', null, d.input)); card.appendChild(pre); }
+      var opts = el('div', 'perm-options');
+      (d.options || []).forEach(function(o){
+        var b = el('button', 'btn btn-sm' + (o.kind === 'allow_once' ? ' btn-primary' : ''), o.name);
+        b.type = 'button';
+        b.addEventListener('click', function(){
+          opts.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+          post('/-/acp/' + encodeURIComponent(runId) + '/permission', {permissionId: d.id, optionId: o.optionId}).catch(function(){});
+        });
+        opts.appendChild(b);
+      });
+      card.appendChild(opts);
+      perms.appendChild(card);
+    });
+    on('permission_resolved', function(d){
+      var c = perms.querySelector('[data-perm="' + d.id + '"]');
+      if (c) c.remove();
+    });
+    on('done', function(d){
+      es.close();
+      if (d.message || d.stopReason === 'cancelled') {
+        showError(box, d.message || 'Stopped. Nothing was proposed.');
+        box.appendChild(reloadBtn());
+        return;
+      }
+      text.textContent = 'Done. Showing the proposal…';
+      location.reload();
+    });
+    on('error', function(d){
+      es.close();
+      showError(box, d.message, d.command);
+    });
+  }
+  document.querySelectorAll('[data-shelf-job]').forEach(function(btn){
+    btn.addEventListener('click', function(ev){
+      ev.preventDefault();
+      var box = document.getElementById(btn.getAttribute('data-status'));
+      if (!box) return;
+      setBusy(box, true);
+      post(btn.getAttribute('data-action')).then(function(data){
+        if (data.mode === 'agent') attach(box, data.runId);
+        else showFallback(box, data);
+      }).catch(function(err){ showError(box, err.message); });
+    });
+  });
+  document.querySelectorAll('.shelf-job[data-run-id]').forEach(function(box){
+    attach(box, box.getAttribute('data-run-id'));
+  });
+})();
+</script>
 {{end}}

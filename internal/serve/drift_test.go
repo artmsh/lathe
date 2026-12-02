@@ -419,7 +419,7 @@ func TestListPageCarriesKindAndFilters(t *testing.T) {
 	}
 
 	srv := serve.NewServer(tutorialsDir)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/?view=all", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

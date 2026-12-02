@@ -13,9 +13,10 @@ import (
 // port is configurable), and its presence doubles as "is a server running" so
 // the worker can fail cleanly when there is none.
 type ServeRuntime struct {
-	URL     string    `json:"url"`
-	PID     int       `json:"pid"`
-	Started time.Time `json:"started"`
+	URL          string    `json:"url"`
+	TutorialsDir string    `json:"tutorials_dir,omitempty"`
+	PID          int       `json:"pid"`
+	Started      time.Time `json:"started"`
 }
 
 // ServeRuntimePath returns ~/.lathe/serve.json, creating ~/.lathe if needed.

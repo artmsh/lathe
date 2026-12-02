@@ -24,12 +24,7 @@ var listCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if len(entries) == 0 {
-			fmt.Println("No tutorials yet. Run /lathe in your coding agent to generate one.")
-			return nil
-		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(w, "SLUG\tTITLE\tSTATUS\tPARTS")
+		var table *tabwriter.Writer
 		for _, e := range entries {
 			if !e.IsDir() {
 				continue
@@ -38,14 +33,25 @@ var listCmd = &cobra.Command{
 			if err != nil {
 				continue
 			}
+			if table == nil {
+				table = tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+				_, _ = fmt.Fprintln(table, "SLUG\tTITLE\tSTATUS\tPARTS")
+			}
 			parts := "single"
-			if tut.IsSeries() {
+			switch {
+			case tut.IsSeries():
 				parts = fmt.Sprintf("%d parts", len(tut.Parts))
+			case tut.Status == store.StatusWriting && len(tut.Parts) == 0:
+				parts = "-" // a reservation: the hosted agent is writing part 1
 			}
 			badge := statusBadge(tut.Status)
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", tut.Slug, tut.Title, badge, parts)
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", tut.Slug, tut.Title, badge, parts)
 		}
-		return w.Flush()
+		if table == nil {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No tutorials yet. Run /lathe in your coding agent to generate one.")
+			return nil
+		}
+		return table.Flush()
 	},
 }
 
@@ -65,6 +71,8 @@ func statusBadge(s store.Status) string {
 		return "⏳ extending"
 	case store.StatusStale:
 		return "🕰️ stale"
+	case store.StatusWriting:
+		return "⏳ writing"
 	default:
 		return string(s)
 	}

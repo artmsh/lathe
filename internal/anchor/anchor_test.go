@@ -22,6 +22,11 @@ func TestParse(t *testing.T) {
 			want: []Anchor{{Path: "cmd/store.go", Lang: "go", Body: "var storeCmd = 1"}},
 		},
 		{
+			name: "quoted path",
+			src:  "```go path=\"cmd/store.go\" lines=1\nvar x int\n```\n",
+			want: []Anchor{{Path: "cmd/store.go", Lang: "go", Start: 1, End: 1, Body: "var x int"}},
+		},
+		{
 			name: "single line range",
 			src:  "```go path=cmd/store.go lines=12\nvar withVerify bool\n```\n",
 			want: []Anchor{{Path: "cmd/store.go", Start: 12, End: 12, Lang: "go", Body: "var withVerify bool"}},
@@ -116,7 +121,7 @@ func TestRewriteAnchoredBlock(t *testing.T) {
 		`data-path="internal/serve/renderer.go"`,
 		`data-lines="264-266"`,
 		`<p class="anchor-path">internal/serve/renderer.go:264-266</p>`,
-		"```go\nfunc preprocessCallouts() {}\n```",
+		"```go file=internal/serve/renderer.go\nfunc preprocessCallouts() {}\n```",
 		"</div>",
 	} {
 		if !strings.Contains(got, want) {
@@ -175,7 +180,7 @@ func TestRewriteDedentsIndentedFence(t *testing.T) {
 	// list indentation baked into every line.
 	src := "- item\n\n   ```go path=a.go lines=1-2\n   func x() {}\n   ```\n"
 	got := string(Rewrite([]byte(src)))
-	if !strings.Contains(got, "```go\nfunc x() {}\n```") {
+	if !strings.Contains(got, "```go file=a.go\nfunc x() {}\n```") {
 		t.Errorf("indented fence body was not dedented, got:\n%s", got)
 	}
 }

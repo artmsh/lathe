@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -79,6 +80,85 @@ func Build() error {
 	version := gitDescribe()
 	ldflags := fmt.Sprintf("-X %s.Version=%s -X %s.Commit=%s", pkg, version, pkg, gitCommit())
 	return run("go", "build", "-ldflags", ldflags, "-o", "lathe")
+}
+
+// Desktop builds the binary with the desktop app (internal/desktop, Wails v3)
+// as ./lathe-desktop: the same CLI, plus `lathe`/`lathe app` opening the app.
+// "production" drops Wails' dev-mode logging and web inspector. On Linux it
+// needs cgo plus the GTK4 and WebKitGTK 6.0 dev packages (Debian/Ubuntu:
+// libgtk-4-dev libwebkitgtk-6.0-dev); macOS and Windows need nothing extra.
+//
+// Desktop and DesktopCheck are deliberately not part of Check: CI's ubuntu job
+// has no GTK/WebKit libraries, and the default build stays pure Go.
+func Desktop() error {
+	const pkg = "github.com/devenjarvis/lathe/internal/buildinfo"
+	ldflags := fmt.Sprintf("-X %s.Version=%s -X %s.Commit=%s", pkg, gitDescribe(), pkg, gitCommit())
+	cmd := exec.Command("go", "build", "-tags", "desktop,production", "-ldflags", ldflags, "-o", "lathe-desktop", ".")
+	cmd.Env = os.Environ()
+	if runtime.GOOS == "darwin" {
+		cmd.Env = append(cmd.Env, darwinMinOSEnv()...)
+	}
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// App builds Lathe.app for this Mac's architecture with build/darwin/package.sh
+// and installs it into /Applications (or $APP_DIR), so it opens from the Dock,
+// Launchpad and Spotlight. The bundle is ad-hoc signed, like a release build
+// without signing secrets. macOS only.
+func App() error {
+	if runtime.GOOS != "darwin" {
+		return fmt.Errorf("mage app builds a macOS .app; on %s use `mage desktop`", runtime.GOOS)
+	}
+	dir := os.Getenv("APP_DIR")
+	if dir == "" {
+		dir = "/Applications"
+	}
+	cmd := exec.Command("build/darwin/package.sh")
+	cmd.Env = append(os.Environ(),
+		"VERSION="+gitDescribe(),
+		"ARCHES="+runtime.GOARCH,
+		"INSTALL_DIR="+dir,
+	)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// darwinMinOS must match MIN_MACOS in build/darwin/package.sh and
+// LSMinimumSystemVersion in build/darwin/Info.plist.
+const darwinMinOS = "12.0"
+
+// darwinMinOSEnv pins the cgo objects and the final link to darwinMinOS. The
+// Go linker ignores MACOSX_DEPLOYMENT_TARGET and links for 11.0, while clang
+// compiles cgo objects for the host macOS, so without both settings ld warns
+// once per object file that it was "built for newer 'macOS' version".
+func darwinMinOSEnv() []string {
+	return []string{
+		"MACOSX_DEPLOYMENT_TARGET=" + darwinMinOS,
+		"CGO_LDFLAGS=" + strings.TrimSpace(os.Getenv("CGO_LDFLAGS")+" -mmacosx-version-min="+darwinMinOS),
+	}
+}
+
+// DesktopCheck vets, lints and tests the desktop-tagged code, and checks the
+// Windows desktop build still cross-compiles without cgo. Needs the same
+// libraries as Desktop; not part of Check (see Desktop).
+func DesktopCheck() error {
+	steps := [][]string{
+		{"go", "vet", "-tags", "desktop", "./..."},
+		{"golangci-lint", "run", "--build-tags", "desktop", "./internal/desktop/...", "./cmd/..."},
+		{"go", "test", "-race", "-tags", "desktop", "./internal/desktop/...", "./cmd/..."},
+	}
+	for _, s := range steps {
+		fmt.Printf("==> %s\n", strings.Join(s, " "))
+		if err := run(s[0], s[1:]...); err != nil {
+			return err
+		}
+	}
+	fmt.Println("==> windows desktop cross-build")
+	cmd := exec.Command("go", "build", "-tags", "desktop", "-o", os.DevNull, ".")
+	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
 }
 
 // gitDescribe returns `git describe --tags --always --dirty`, or "dev" if git

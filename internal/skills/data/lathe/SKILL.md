@@ -10,19 +10,51 @@ Generate hands-on technical tutorials for any topic on demand. The bar is the wr
 
 ## When invoked
 
-The user says something like `/lathe build a digital synth in Zig` or `/lathe how to build a compiler in Rust`. Extract the topic from their message.
+The user says something like `/lathe build a digital synth in Zig` or `/lathe how to build a compiler in Rust`. Extract the topic from their message. The invocation may also carry **pre-answered inputs** as flags after the topic (see below) — then skip the questions they answer.
 
-1. Ask: **"What's your experience level going in — beginner, some familiarity, or experienced in adjacent areas?"**
+1. Ask: **"What's your experience level going in — beginner, some familiarity, or experienced in adjacent areas?"** (Skip it when `--level` is given.)
 2. If the topic is genuinely ambiguous (language? scale? embedded vs. server?), ask **one** clarifying question. Otherwise skip.
 3. **Pin the repo and toolchain versions** (see "Pin the repo and versions" below) — do this *before* you research or write, so the tutorial is rooted in the exact versions the reader will use.
 4. **Research the topic first** (see below) — this is the single most important step for accuracy. Lathe exists to teach things with little training material behind them, which is exactly where recalled "knowledge" is most likely to be invented. Don't skip it.
 5. Run the **Pre-flight** in your head — silently. Don't ask the user to approve the choices.
 6. Write Part 1.
 7. Hand off to the CLI — clear the **pre-store gate** in "After writing" (state repo, versions, tags, sources or a justified opt-out) *before* running `lathe store`.
+8. **Put it on a shelf** (see "Pick a shelf" in "After writing") — unless the reader already chose one (`--shelf`).
+
+## Pre-answered inputs
+
+The **New tutorial** form in `lathe serve` asks the reader up front, so its `/lathe` invocation arrives with the answers as flags after the topic (a value with spaces is double-quoted):
+
+```
+/lathe build a digital synth in Zig --level beginner --voice companion --workspace ~/code/synth --tool zig:0.13.0 --repo git@github.com:me/synth.git --repo-branch main --shelf audio
+```
+
+| Flag | Answers | What changes |
+|------|---------|--------------|
+| `--level <words>` | the experience-level question | Don't ask it; pitch the tutorial at that level. |
+| `--voice <name>` | which voice | Fetch that voice (`lathe voice show <name>`, unless its spec is already in front of you) and pass it to `--voice` when you store. |
+| `--workspace <path>` | where the tutorial's code lives | Treat it as the repo the tutorial is for: detect the repo and versions there (`git -C <path> remote get-url origin`, the project's manifests) instead of `$PWD`. Read it; never change it. Use its `origin` remote and branch without asking; no remote means standalone. |
+| `--tool <name>:<version>` (repeatable) | the versions | These are pinned: write against them and don't re-confirm. Still mention any you notice that clash with what's installed. |
+| `--repo <url>` / `--repo-branch <branch>` | the repo | Pinned: use them as-is, no detection or confirmation. |
+| `--shelf <id>` | which shelf it goes on | The reader chose it: file the tutorial there (`lathe shelf set <slug> <id>` after storing) and skip "Pick a shelf". `--shelf unsorted` means leave it off every shelf. |
+
+A flag that's absent is a question still open: ask it as usual. In particular, with no `--tool` flags, **detect the versions and confirm them with the reader** before you write. And when something is genuinely unclear — the topic could mean two different things, or the workspace contradicts the pinned versions — ask, briefly, even with every flag present. Don't ask anything the flags already answer.
+
+When `lathe serve` hosts you for this form, its prompt tells you the reserved slug and where to write; follow it over "Output files" below.
+
+### Report progress (hosted runs only)
+
+When `lathe serve` hosts you for the form, the reader watches a progress page and a "Being written" cover with four steps: **Pin versions → Research → Write Part 1 → Put it on your shelf**. Report each step as you start it with the `lathe_progress` tool (else `lathe writing-step <slug> <step>`), so what they see is true:
+
+- `step: "versions"` as you start pinning the repo and versions; `step: "research"` when you start reading; `step: "write"` when you start `part-01.md`; `step: "shelve"` when you run `lathe jig check` and store.
+- While researching, pass each source as you finish reading it: `sources: [{url, title}]` (CLI: `--source "Title|URL"`). The page lists them live.
+- **Before you end your turn on a question**, call it with `ask` — a 2–4 word label for what you need ("confirm versions", "pick a scope") — and up to four short `replies` the reader can send with one click ("Sounds right", "No repo", "Other versions…"; end one with … when the reader should type the rest). The cover then reads "Needs you: confirm versions". Your next call clears it.
+
+Without the tool and outside a hosted run (no reserved slug), skip this: there's nothing to report to.
 
 ## Pin the repo and versions (before research)
 
-Lathe is for **programming tutorials**, and a tutorial is only as trustworthy as the versions it's rooted in. Settle two things before you research or write, then pass them to `lathe store` (see "After writing"). Both flow into `lathe serve`: tutorials are grouped by repo, and the versions show as chips with their own filter — so an old tutorial written against a stale toolchain is identifiable at a glance.
+Lathe is for **programming tutorials**, and a tutorial is only as trustworthy as the versions it's rooted in. Settle two things before you research or write, then pass them to `lathe store` (see "After writing"). Pre-answered `--repo`/`--tool`/`--workspace` flags settle them already (see "Pre-answered inputs"). Both flow into `lathe serve`: tutorials are grouped by repo, and the versions show as chips with their own filter — so an old tutorial written against a stale toolchain is identifiable at a glance.
 
 **1. The repo (auto-detect, then confirm).** If this session is inside a git repo the tutorial is *for*, capture it. Detect it:
 
@@ -50,7 +82,7 @@ Before you write a single sentence, **go read**. Use your web search and fetch t
 
 - **Read for the load-bearing facts** you'll commit to in the tutorial: exact API/function signatures, default values, flag names, version numbers, sample rates, page sizes, semantic guarantees, error messages, historical claims. Take notes with the URL beside each fact — deep-link to the section or anchor, not the homepage.
 - **Ground the prose in what you read, not what you recall.** When a source contradicts your memory, the source wins. When you can't find a source for a load-bearing claim, that's not a green light to assert it confidently — mark it with `[!UNVERIFIED]` (see Callouts) and tell the reader what to check.
-- **Keep the list of URLs you consulted.** You'll cite the load-bearing ones inline, list them in each part's `## Sources`, and pass them to `lathe store --source` (see "After writing") so the research trail is recorded as provenance.
+- **Keep the list of URLs you consulted, each with a short title.** You'll cite the load-bearing ones inline, list them in each part's `## Sources`, and pass both title and URL to `lathe store --source` (see "After writing") so the research trail is recorded as provenance the reader can scan.
 - **No web tools in this session?** Say so to the user in one line ("Heads up — I don't have web access here, so I'm working from training knowledge; I've marked the load-bearing claims I couldn't confirm"). Then write more conservatively: claim fewer exact numbers, prefer "check your version's docs" over a guessed default, and `[!UNVERIFIED]`-flag the load-bearing unknowns (still only the load-bearing ones — don't paper the page with caveats).
 
 ## Always write Part 1 only
@@ -89,6 +121,12 @@ Bullets: tools to install, what the reader should already roughly know.
 
 Why this exists. Then code, in small blocks, each with an insertion point.
 Aside or design note where it earns its keep.
+
+When a block is (part of) a file the reader keeps in their project, name the
+file after the language: \`\`\`zig src/envelope.zig. The reader sees the path
+on the block's label, and `lathe serve` offers to compare the listing with
+their copy and to open it in their editor. Use the project-relative path,
+no spaces.
 
 ## [...]
 
@@ -319,11 +357,35 @@ file, so the diagram has to live inline in the part's `.md`.
 - Size it `style="width:100%;height:auto;display:block;max-width:<viewBox width>px;margin:1.4rem auto"`.
   A bare `<svg>` is not one of the elements clamped to `--measure`, so without that cap it takes
   the full column.
-- Keep the `viewBox` width at ~660px or less. `main` is `calc(var(--measure) + 7rem)` and
-  `--measure` stays `66ch` until the viewport reaches 1200px, so a 984px diagram lands near
-  two-thirds scale on an ordinary window and its 12px labels render around 8px.
+- Keep the `viewBox` width at roughly 660px or less so the labels stay legible when the
+  diagram scales down in a narrow reading column.
 - Give the `<svg>` `role="img"` and `aria-labelledby`, put `<title>` first, and prefix the ids
   per diagram (`<slug>-title` / `<slug>-desc`) — two diagrams on one page collide otherwise.
+
+## Jigs — interactive blocks
+
+A **jig** is an interactive block `lathe serve` renders from a fenced block, ```` ```jig <kind> ````: the reader commits to a guess before the reveal, and so on. Jigs are a library that grows over time, so don't work from memory — ask the CLI what exists:
+
+```bash
+lathe jig list            # every kind, with what it's good for
+lathe jig show <kind>     # one kind's syntax, rules, and a complete example
+```
+
+**Only use kinds `lathe jig list` prints**, and read `lathe jig show <kind>` before writing one. An unknown kind or a malformed body renders as an error note on the page.
+
+When to reach for one:
+
+- **Only where interacting teaches more than reading would.** A jig is for a moment the reader should *do* something: commit to a prediction, poke a parameter. Not decoration, and not a substitute for the explanation.
+- **At most one or two per part**, and never in place of a Checkpoint you can run. A part full of widgets is a quiz, not a tutorial.
+- **Introduce each jig with a sentence of prose**, the same as a code block, and let the prose after it build on it. The jig still works with scripts off, but the surrounding text should not depend on the reader having clicked anything.
+- **Jig content follows the same accuracy rules as prose.** An answer key, a plotted formula, or a traced value is a load-bearing claim: ground it in a source you read or output you actually produced. If you can't, don't build the jig; write the `[!UNVERIFIED]` prose instead.
+- `jig guess` is the multiple-choice form of `> [!PREDICT]`. Use it when the tempting wrong answers are real misconceptions worth naming; use the one-line callout when the prediction is open-ended.
+
+Before storing, check every jig you wrote (it prints file:line for anything that won't build, and exits non-zero):
+
+```bash
+lathe jig check /tmp/lathe-<slug>
+```
 
 ## Code
 
@@ -370,8 +432,8 @@ Decide the slug before writing. Never write `index.md` or multiple parts.
 >   pinned in that same step, e.g. `--tool zig:0.13.0 --tool llvm:18`.
 >   Opt-out only with a reason: *"no specific toolchain applies"*.
 > - **Tags (`--tag`)** → 2–5 lowercase tags (see below).
-> - **Sources (`--source`)** → one per authoritative source you read, or the
->   stated reason *"no web access this session"*.
+> - **Sources (`--source`)** → one per authoritative source you read, each as
+>   *"Title|URL"*, or the stated reason *"no web access this session"*.
 > - **Voice (`--voice`)** → the voice you wrote in (see "Voice — selected, not
 >   fixed"): the name the reader chose, or the default from `lathe voice show`.
 >   Always pass it so the choice is explicit and `/lathe-extend` can continue it.
@@ -381,6 +443,9 @@ Decide the slug before writing. Never write `index.md` or multiple parts.
 >
 > Carry the repo/version values straight over from the upfront pinning step — if
 > you find you never pinned them, go back and do it now rather than storing blank.
+>
+> If the part has any ```` ```jig ```` blocks, `lathe jig check /tmp/lathe-<slug>`
+> must pass before you store (see "Jigs — interactive blocks").
 
 Run:
 
@@ -389,10 +454,15 @@ lathe store /tmp/lathe-<slug> \
   --tag <a> --tag <b> --tag <c> \
   --repo <origin-url> --repo-branch <branch> \
   --tool <name>:<version> --tool <name>:<version> \
-  --source <url> --source <url> \
+  --source "<title>|<url>" --source "<title>|<url>" \
   --voice <name> \
   --model "<model you are running as>"
 ```
+
+If your session has the `lathe_store` MCP tool (from `lathe mcp`), call it
+instead with the same values: `path`, `tags`, `repo`, `repo_branch`, `tools`
+(a list of `{name, version}`), `sources` (a list of `{title, url}`), `voice` and
+`model`. Everything below about which values to pass applies to it unchanged.
 
 Choose **2–5** lowercase tags so the tutorial is findable in `lathe serve`'s
 search and tag filters. Cover, where they apply: the language/runtime (`zig`,
@@ -411,11 +481,14 @@ llvm:18`) — these come from the pinned toolchain and must be passed, not folde
 into tags. Lathe stores them as structured versions, shows them as chips on the
 card, and gives them their own filter — keeping the tag vocabulary clean.
 
-Pass `--source <url>` once for each authoritative source you consulted during
-the **Research first** step — the research trail, not just the ones you cited
-inline. Lathe records them as provenance: the reading page shows "Researched
-against N sources" with the list, and the list page marks how many sources back
-each tutorial. If you genuinely had no web access, omit `--source`.
+Pass `--source "<Title>|<url>"` once for each authoritative source you consulted
+during the **Research first** step — the research trail, not just the ones you
+cited inline. Give each one a short title in front of its URL; that title is
+what the reading page shows as the link text, and a title-less `--source <url>`
+falls back to displaying the URL itself. Lathe records them as provenance: the
+reading page shows "Researched against N sources" with the list, and the list
+page marks how many sources back each tutorial. If you genuinely had no web
+access, omit `--source`.
 
 Pass `--voice <name>` with the voice you wrote in — the one the reader named, or
 the default you fetched with `lathe voice show`. Lathe records it on the tutorial
@@ -428,6 +501,28 @@ label (e.g. `--model "Claude Opus 4.8"`). Lathe records it on the tutorial and
 shows it in the reading-page byline ("Generated by `<model>`"); a tutorial stored
 without it falls back to a generic "an LLM". State your own identity — don't
 guess a different model.
+
+### Pick a shelf
+
+The library in `lathe serve` is organized on **shelves**; a tutorial that's on none lands on *Unsorted*. Once the tutorial is stored, file it — the same way you picked tags, but choosing **one** shelf:
+
+1. **If the invocation carried `--shelf <id>`, the reader already chose.** Use exactly that (`lathe shelf set <slug> <id>`), don't second-guess it, and skip the rest of this step. When `lathe serve` hosts you, its prompt says whether the reader chose one; follow it.
+2. Otherwise list the existing shelves: `lathe shelf list --json` (or the `lathe_shelf_list` tool) — each has an `id`, `name`, one-line `description` and `count`.
+3. **Pick the existing shelf that fits** the tutorial's subject, reading the descriptions for what the reader meant each one for. Prefer an existing shelf even if you'd have named it differently.
+4. **Propose a new shelf only when none fits**: a short subject a reader would browse by (1–3 words, like *Compilers*, *Audio & DSP*, *Databases*) — not a language (versions and languages have their own filters) and not this tutorial's title. Create it with `--create`.
+5. Record it:
+   ```bash
+   lathe shelf set <slug> "<shelf id or name>"            # an existing shelf
+   lathe shelf set <slug> "<New shelf name>" --create     # a new one
+   ```
+   or the `lathe_shelf_set` MCP tool (`shelf`, plus `create: true` for a new one; it defaults to the tutorial you're writing).
+6. Tell the reader which shelf it went on ("Filed on **Audio & DSP**" or "Filed on a new shelf, **Compilers**") — they can move it from the cover's ⋯ menu.
+
+If the invocation carried `--workspace <path>`, record it as the tutorial's workspace once it is stored (unless `lathe serve` is hosting you — then it already did):
+
+```bash
+lathe start <slug> <path> --no-open
+```
 
 Then tell the user:
 

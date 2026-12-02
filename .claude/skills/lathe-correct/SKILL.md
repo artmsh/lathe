@@ -20,7 +20,7 @@ Everything about voice, shape, and research discipline comes from the **`lathe`*
 
 ## Steps
 
-1. **Locate the excerpt** in `~/.lathe/tutorials/<slug>/<part>`.
+1. **Locate the excerpt** in `<slug>/<part>` under `LATHE_TUTORIALS_DIR`, which defaults to `~/.lathe/tutorials`. Use the same library for the edit and `lathe correct-commit`.
    - The reader selected from *rendered HTML*, not from the markdown source: smart quotes, stripped emphasis markers, rendered fences and collapsed whitespace all mean the excerpt is rarely a byte-exact substring. Grep for the most distinctive run of words in it, then confirm by surrounding context.
    - **There are no offsets to trust.** The browser sends text, not positions. Never compute a character range from the excerpt's length.
    - If you cannot locate it confidently, or it matches in several places and context doesn't disambiguate: **stop, change nothing, and say so.** A wrong-location edit is far worse than an unapplied correction.

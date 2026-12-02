@@ -343,6 +343,31 @@ func TestReStoreDropsStaleProgress(t *testing.T) {
 	}
 }
 
+func TestReStoreDropsStaleCodeSnapshot(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "index.md"), []byte("# Hello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	tut, err := store.Store(src, store.StoreOptions{})
+	if err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+	tutDir := filepath.Join(homeDir, ".lathe", "tutorials", tut.Slug)
+	code := filepath.Join(tutDir, store.CodeDirName, ".git")
+	if err := os.MkdirAll(code, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Store(src, store.StoreOptions{}); err != nil {
+		t.Fatalf("re-Store() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tutDir, store.CodeDirName)); !os.IsNotExist(err) {
+		t.Errorf("code snapshot should be removed on re-store; stat err = %v", err)
+	}
+}
+
 func TestStoreDoesNotSpawnVerifier(t *testing.T) {
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "index.md"), []byte("# Hello"), 0644); err != nil {
@@ -363,7 +388,7 @@ func TestStoreDoesNotSpawnVerifier(t *testing.T) {
 	}
 }
 
-func TestDeleteRemovesTutorial(t *testing.T) {
+func TestDeleteMovesTutorialToTrash(t *testing.T) {
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "index.md"), []byte("# Hello"), 0644); err != nil {
 		t.Fatal(err)
@@ -380,17 +405,24 @@ func TestDeleteRemovesTutorial(t *testing.T) {
 		t.Fatalf("tutorial dir not created: %v", err)
 	}
 
-	if err := store.Delete(tut.Slug); err != nil {
+	entry, err := store.Delete(tut.Slug)
+	if err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
 	if _, err := os.Stat(tutDir); !os.IsNotExist(err) {
 		t.Errorf("tutorial dir still exists after Delete: stat err = %v", err)
 	}
+	if want := filepath.Join(homeDir, ".lathe", "trash", entry.ID); entry.Path != want {
+		t.Errorf("trash path = %q, want %q", entry.Path, want)
+	}
+	if _, err := os.Stat(filepath.Join(entry.Path, "index.md")); err != nil {
+		t.Errorf("trashed tutorial lost its files: %v", err)
+	}
 }
 
 func TestDeleteMissingSlug(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	if err := store.Delete("does-not-exist"); err == nil {
+	if _, err := store.Delete("does-not-exist"); err == nil {
 		t.Error("Delete() of missing slug should error")
 	}
 }
@@ -405,7 +437,7 @@ func TestDeleteRejectsBadSlugs(t *testing.T) {
 	}
 
 	for _, slug := range []string{"", ".", "..", "../sentinel", "foo/bar", `foo\bar`} {
-		if err := store.Delete(slug); err == nil {
+		if _, err := store.Delete(slug); err == nil {
 			t.Errorf("Delete(%q) should reject as invalid", slug)
 		}
 	}
@@ -490,6 +522,39 @@ func TestPromoteIndexToPartFailsCleanly(t *testing.T) {
 	err := store.PromoteIndexToPart("/nonexistent/path/abc123xyz")
 	if err == nil {
 		t.Error("PromoteIndexToPart() on missing dir should return error")
+	}
+}
+
+func TestStoreTitleUsesExplicitTitleOrSlug(t *testing.T) {
+	// A series whose name is more than its slug sets --title; without one the
+	// slug still decides, so nothing stored before the flag existed changes.
+	cases := []struct {
+		name     string
+		explicit string
+		want     string
+	}{
+		{"explicit", "Shuffling A Deck: Hands, Python, And C", "Shuffling A Deck: Hands, Python, And C"},
+		{"slug fallback", "", "Card Shuffle"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "lathe-card-shuffle")
+			if err := os.MkdirAll(src, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(src, "part-01.md"), []byte("# Part\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", t.TempDir())
+
+			tut, err := store.Store(src, store.StoreOptions{Title: tc.explicit})
+			if err != nil {
+				t.Fatalf("Store() error = %v", err)
+			}
+			if tut.Title != tc.want {
+				t.Errorf("Store() Title = %q, want %q", tut.Title, tc.want)
+			}
+		})
 	}
 }
 
@@ -604,5 +669,23 @@ func TestNormalizeKind(t *testing.T) {
 		if tt.ok && got != tt.want {
 			t.Errorf("NormalizeKind(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestCustomLibraryReservesSidecarNames(t *testing.T) {
+	library := t.TempDir()
+	t.Setenv("LATHE_TUTORIALS_DIR", library)
+	source := filepath.Join(t.TempDir(), ".LATHE-TRASH")
+	if err := os.Mkdir(source, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "part-01.md"), []byte("# Part\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Store(source, store.StoreOptions{}); err == nil {
+		t.Error("Store accepted a slug reserved for the library's Trash")
+	}
+	if _, _, err := store.ReserveNew(library, store.NewReservation{Topic: "Topic", Slug: ".lathe-shelves.json"}); err == nil {
+		t.Error("ReserveNew accepted a slug reserved for shelf metadata")
 	}
 }

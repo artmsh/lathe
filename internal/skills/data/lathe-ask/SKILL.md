@@ -17,7 +17,7 @@ The web "Ask" button pastes exactly that: the slug and part on the command line,
 
 ## Protocol
 
-1. **Read the part** at `~/.lathe/tutorials/<slug>/<part-NN.md>`. Read sibling parts (`part-NN.md` in the same dir) when the question reaches across parts or depends on earlier setup — continuity matters here too.
+1. **Read the part** in the tutorial directory supplied by the session, if any. Otherwise open `<slug>/<part-NN.md>` under `LATHE_TUTORIALS_DIR`, or under `~/.lathe/tutorials` when the variable is unset. Read sibling parts (`part-NN.md` in the same dir) when the question reaches across parts or depends on earlier setup — continuity matters here too.
 
    **Onboarding guides can reach further.** Check `kind` in `metadata.json`. When it is `"onboarding"`, the guide describes a real repository at `repo_path` (pinned at `repo_commit`), and the honest answer to "what does this actually do" often lives in a file the part only excerpts. You may **read** that repository — prefer the current checkout, and fall back to the pin when the question is about what the guide says rather than what the code is now:
 

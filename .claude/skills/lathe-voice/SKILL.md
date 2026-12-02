@@ -28,13 +28,23 @@ lathe voice list                 # everything currently available
 ```
 
 A voice spec is a small markdown file with `name:`/`description:` frontmatter and
-three working sections:
+three working sections, plus a sample:
 
 - **Stance and register** — persona, point of view, sentence rhythm, how the
   reader is addressed, the first-person policy, humor.
 - **Avoid** — the tonal anti-patterns this voice rejects.
 - **Calibration — before / after** — two or three ❌/✅ pairs showing the voice's
   tone (not pedagogy; the pedagogy before/afters live in the `lathe` skill).
+- **Sample** (`## Sample`, last) — one paragraph of about 100 words that
+  explains a **ring buffer** in this voice. Every voice explains the same thing,
+  so the reader can compare voices side by side in Settings › Voices ("Sounds
+  like"). Write plain prose: no headings, lists, code or markdown emphasis.
+
+The sample is for comparing voices only. `lathe voice show` leaves the
+`## Sample` section out of the spec it prints, so it never reaches generation —
+which is also why you won't see one when you run `lathe voice show` on a
+built-in. It must still follow the voice and the guardrail below: tone only, no
+invented credentials or experience presented as fact.
 
 ## Refuse to author these (deception guardrail)
 
@@ -76,25 +86,58 @@ them is dead on arrival. Steer the user to an honest version of what they want.
 
 3. **Draft the spec.** Write it in the built-in structure: frontmatter (`name`,
    a one-line `description`), `# <Title>`, `## Stance and register`, `## Avoid`,
-   and `## Calibration — before / after` with two or three ❌/✅ tone pairs.
-   Keep it tonal — don't restate accuracy/structure rules; those are invariants.
+   `## Calibration — before / after` with two or three ❌/✅ tone pairs, and
+   last `## Sample`: the ring buffer paragraph, in this voice. Keep it tonal —
+   don't restate accuracy/structure rules; those are invariants.
 
 4. **Show it and confirm.** Print the full draft to the user. Iterate until they
    approve. Don't persist anything unapproved.
+
+   **Refining an existing voice.** When the name is already a custom voice (the
+   reader ran `/lathe-voice <name>` from Settings › Voices' "Edit with agent",
+   or on a built-in they duplicated), start from `lathe voice show <name>`
+   (drop the guardrail preamble above its `---` line, which Lathe adds back;
+   its description is in `lathe voice list`, and the frontmatter goes back on) and
+   ask what to change instead of interviewing from scratch. Write a fresh
+   `## Sample` for the revised voice, since `show` doesn't print the old one.
+   Saving under the same name replaces the voice.
 
 5. **Persist via the CLI.** On approval, pipe the spec to:
    ```bash
    lathe voice add <name> --file -
    ```
    (The skill writes no files itself — the CLI owns `~/.lathe/voices/`. `--file -`
-   reads the spec from stdin.) If it errors on a built-in collision, pick another
-   name and retry.
+   reads the spec from stdin.) If your session has the `lathe_voice_add` MCP tool
+   (from `lathe mcp`), call it with `name` and the full `spec` instead. If either
+   errors on a built-in collision, pick another name and retry.
 
 6. **Tell the user how to use it:**
    - Generate in it now: `/lathe <topic>` and name the voice (*"…in the `<name>`
      voice"*), or make it the default with `lathe voice set-default <name>`.
    - Inspect or remove it later: `lathe voice show <name>` / `lathe voice rm
      <name>`.
+
+## Hosted: Settings › Voices › New voice
+
+When Lathe hosts you for its **New voice** page, the reader has already filled
+in a brief (name, how it should sound, a voice to start from, maybe writing
+they like) and watches a preview instead of a chat. The protocol changes so:
+
+- **No interview.** The brief replaces step 2. Ask only if it is genuinely
+  unclear, as one short question that ends your turn.
+- **Every draft goes to `lathe_voice_draft`** (the whole spec, `## Sample`
+  last) instead of being printed (step 4). The page shows its sample as the
+  preview and the full spec on request. End your turn with one short sentence
+  about the draft; the reader's next message asks for a change (record a new
+  draft each time) or tells you they clicked **Save voice**.
+- **Only the reader saves.** Call `lathe_voice_add` only after Lathe says they
+  clicked Save voice. In that session it takes no spec: it saves the draft they
+  approved, exactly as drafted, under the name Lathe reserved. Don't use
+  `lathe voice add`.
+- **No files or commands.** The session has none; read another voice with
+  the `lathe_voice_show` tool instead of `lathe voice show`.
+- The deception guardrail above still applies: record no draft for a request it
+  refuses; say why and offer the honest version.
 
 ## Boundaries
 

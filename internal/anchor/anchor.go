@@ -10,10 +10,8 @@
 // git whether the code still looks the way the guide says it does.
 //
 // The package is deliberately pure text in, text out: no git, no filesystem, no
-// goldmark. Rewrite runs as a renderer preprocess step alongside
-// preprocessCallouts/preprocessMermaid, because putting `path=` on the info
-// string and letting it reach goldmark-highlighting would collide with that
-// extension's own info-string attribute parsing.
+// goldmark. Rewrite runs before markdown parsing so renderers can show both
+// the path and the highlighted excerpt.
 package anchor
 
 import (
@@ -99,7 +97,8 @@ func dedent(body []byte, n int) []byte {
 
 // Rewrite replaces every anchored block with a raw-HTML container carrying the
 // anchor metadata as data attributes plus a visible path:line header, wrapping a
-// plain ```<lang> fence so goldmark-highlighting still highlights the body. The
+// language fence. Workspace-safe paths also reach the listing renderer as a
+// file= attribute for Compare and Open in editor. The
 // container and the fence are blank-line separated so CommonMark's
 // HTML-block-type-6 rules re-enable markdown rendering inside the div.
 //
@@ -126,7 +125,15 @@ func Rewrite(src []byte) []byte {
 		b.WriteString(">\n<p class=\"anchor-path\">")
 		b.WriteString(html.EscapeString(a.Label()))
 		b.WriteString("</p>\n\n```")
-		b.WriteString(a.Lang)
+		lang := a.Lang
+		if lang == "" && ValidListingPath(a.Path) {
+			lang = "plaintext"
+		}
+		b.WriteString(lang)
+		if ValidListingPath(a.Path) {
+			b.WriteString(" file=")
+			b.WriteString(a.Path)
+		}
 		b.WriteByte('\n')
 		b.Write(body)
 		if !bytes.HasSuffix(body, []byte("\n")) {
@@ -150,6 +157,10 @@ func parseInfo(info string) (Anchor, bool) {
 			a.Lang = f
 		case strings.HasPrefix(f, "path="):
 			a.Path = strings.TrimPrefix(f, "path=")
+			// Match the quoted single-field paths accepted by the listing renderer.
+			if p := a.Path; len(p) >= 2 && (p[0] == '"' || p[0] == '\'') && p[0] == p[len(p)-1] {
+				a.Path = p[1 : len(p)-1]
+			}
 		case strings.HasPrefix(f, "lines="):
 			if start, end, ok := parseLines(strings.TrimPrefix(f, "lines=")); ok {
 				a.Start, a.End = start, end
@@ -178,4 +189,23 @@ func parseLines(raw string) (start, end int, ok bool) {
 		return 0, 0, false
 	}
 	return start, end, true
+}
+
+// ValidListingPath reports whether a relative path can be offered to the
+// reader’s workspace file tools. Drift metadata can represent other paths.
+func ValidListingPath(p string) bool {
+	if p == "" || len(p) > 200 || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~") || strings.HasPrefix(p, "-") {
+		return false
+	}
+	for _, r := range p {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune(`\:*?"'<>|{}`+"`", r) {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }

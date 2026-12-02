@@ -37,6 +37,28 @@ func TestCorrectCommitResetsStatus(t *testing.T) {
 	}
 }
 
+func TestCorrectCommitInvalidatesCodeSnapshotAndChecks(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	tutDir := writeTutorial(t, homeDir, "test-slug", store.StatusVerified, []string{"part-01.md"})
+	codeDir := filepath.Join(tutDir, store.CodeDirName)
+	if err := os.Mkdir(codeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	checks := filepath.Join(tutDir, store.ChecksFile)
+	if err := os.WriteFile(checks, []byte("{}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := correctCommitCmd.RunE(correctCommitCmd, []string{"test-slug", "part-01.md"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{codeDir, checks} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("corrected tutorial still has previous verification artifact %s, stat error: %v", filepath.Base(path), err)
+		}
+	}
+}
+
 // The handoff path skips the HTTP endpoint entirely (the reader pastes the
 // command straight into their agent), so the in-flight guard has to live here
 // too — not only in handleCorrect.

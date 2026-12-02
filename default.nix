@@ -6,7 +6,7 @@
   pkgs ? import <nixpkgs> { },
 }:
 pkgs.callPackage ./package.nix {
-  # go.mod requires 1.25; pin the matching toolchain rather than inheriting
+  # go.mod requires 1.26; pin the matching toolchain rather than inheriting
   # whichever `go` a given channel happens to default to.
-  buildGoModule = pkgs.buildGo125Module or pkgs.buildGoModule;
+  buildGoModule = pkgs.buildGo126Module or pkgs.buildGoModule;
 }

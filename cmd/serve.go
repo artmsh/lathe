@@ -11,10 +11,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/devenjarvis/lathe/internal/agents"
 	"github.com/devenjarvis/lathe/internal/config"
+	"github.com/devenjarvis/lathe/internal/loginenv"
 	"github.com/devenjarvis/lathe/internal/serve"
 	"github.com/spf13/cobra"
 )
@@ -25,6 +28,7 @@ var (
 	publicOrigin      string
 	serveNoOpen       bool
 	serveTutorialsDir string
+	serveAgent        string
 )
 
 var serveCmd = &cobra.Command{
@@ -43,7 +47,34 @@ var serveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		// Put the agent_path dirs from config.json ahead of PATH before the
+		// agent is resolved, so the picker's detection and the agent launch
+		// both see them. Only those: unlike the desktop app, a terminal
+		// launch already has the login shell's PATH.
+		if rep, perr := loginenv.ApplyAgentPath(); perr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "warning: could not apply agent_path: %v\n", perr)
+		} else if len(rep.PathAdded) > 0 {
+			fmt.Printf("Agent path: searching %s before PATH (agent_path in ~/.lathe/config.json)\n", strings.Join(rep.PathAdded, string(os.PathListSeparator)))
+		}
 		srv := serve.NewServer(dir)
+		// Delete Trash entries past the retention setting (trash_days).
+		if n, perr := srv.PurgeTrash(); perr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "warning: could not empty old Trash entries: %v\n", perr)
+		} else if n > 0 {
+			fmt.Printf("Trash: deleted %d tutorial(s) past the retention setting\n", n)
+		}
+		// --agent wins; otherwise host the agent picked in the web UI's
+		// "Bring your agent" panel (remembered in ~/.lathe/config.json).
+		agentCmd := serveAgent
+		if agentCmd == "" {
+			if a, ok := agents.ByID(config.Agent()); ok {
+				agentCmd = a.Command
+			}
+		}
+		if agentCmd != "" {
+			srv.SetAgent(agentCmd)
+		}
+		defer srv.Close()
 		localURL := fmt.Sprintf("http://localhost:%d", servePort)
 		displayURL := localURL
 		if publicOrigin != "" {
@@ -55,17 +86,20 @@ var serveCmd = &cobra.Command{
 		// means the worker can't auto-discover the server, not that serving fails.
 		// Always the loopback URL: the worker connects on the same host `serve`
 		// runs on, regardless of what --public-origin a reverse proxy advertises.
-		rt := &config.ServeRuntime{URL: localURL, PID: os.Getpid(), Started: time.Now().UTC()}
+		rt := &config.ServeRuntime{URL: localURL, TutorialsDir: dir, PID: os.Getpid(), Started: time.Now().UTC()}
 		if werr := config.WriteServeRuntime(rt); werr != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "warning: could not write serve runtime file: %v\n", werr)
 		}
 		defer func() { _ = config.RemoveServeRuntime() }()
 
 		fmt.Printf("Serving tutorials at %s\n", displayURL)
-		// Nudge toward live mode without spawning anything: starting the loop is
-		// the user's call (it can't be agent-agnostic or non-metered otherwise —
-		// see the worker-bridge note in AGENTS.md).
-		fmt.Println("Live mode: run /lathe-work in your coding agent to drive Ask/Verify/Extend here (otherwise the buttons hand you a command to paste).")
+		if agentCmd != "" {
+			fmt.Printf("Agent: Ask, Verify and Extend run in %q over the Agent Client Protocol (its permission prompts appear in the agent panel).\n", agentCmd)
+		} else {
+			// Nudge toward live mode. Starting the loop, or naming an agent to
+			// host, is the user's call — see the boundary note in AGENTS.md.
+			fmt.Println("Live mode: pick your coding agent in the reader's agent panel, run /lathe-work in your coding agent, or restart with --agent <acp-command> (otherwise the buttons hand you a command to paste).")
+		}
 		// Skip the browser pop for a public/daemon deploy — there's no desktop
 		// session to open a tab in. --no-open says the same thing explicitly, for
 		// the deploys that widen --bind or run under a supervisor without ever
@@ -150,8 +184,9 @@ func openBrowser(url string) {
 func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", 4242, "port to listen on")
 	serveCmd.Flags().StringVar(&serveBind, "bind", "127.0.0.1", "address to listen on (widen only behind a reverse proxy that owns auth)")
-	serveCmd.Flags().StringVar(&publicOrigin, "public-origin", "", "public URL this server is reverse-proxied at (e.g. https://lathe.lan); required for state-changing requests to pass the same-origin check when --bind is not loopback")
+	serveCmd.Flags().StringVar(&publicOrigin, "public-origin", "", "public URL this server is reverse-proxied at (e.g. https://lathe.lan); advertised URL and accepted origin for state-changing requests")
 	serveCmd.Flags().BoolVar(&serveNoOpen, "no-open", false, "don't open a browser on start (implied by --public-origin)")
-	serveCmd.Flags().StringVar(&serveTutorialsDir, "tutorials-dir", os.Getenv("LATHE_TUTORIALS_DIR"), "directory to serve tutorials from (default ~/.lathe/tutorials; overrides $LATHE_TUTORIALS_DIR)")
+	serveCmd.Flags().StringVar(&serveTutorialsDir, "tutorials-dir", os.Getenv(config.TutorialsDirEnv), "directory to serve tutorials from (default ~/.lathe/tutorials; overrides $LATHE_TUTORIALS_DIR)")
+	serveCmd.Flags().StringVar(&serveAgent, "agent", "", "command that starts your coding agent's ACP server (e.g. \"claude-agent-acp\"); Ask then streams from it in the browser")
 	rootCmd.AddCommand(serveCmd)
 }

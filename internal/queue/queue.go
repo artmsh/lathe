@@ -1,13 +1,12 @@
 // Package queue is the in-memory job queue that bridges the lathe web UI and an
-// interactive coding-agent session. The browser enqueues a job (ask, verify, extend or
-// correct) and an agent running the /lathe-work loop long-polls Claim, does the
+// interactive coding-agent session. The browser enqueues a job and an agent
+// running the /lathe-work loop long-polls Claim, does the
 // model work in its interactive session, and reports back. The queue is the only
 // piece of shared state between the two processes; jobs are ephemeral (server
 // lifetime) because verify/extend persist their real state to disk via the CLI
 // and ask is conversation-only.
 //
-// The strict boundary is preserved: the binary still never drives a model. This
-// queue only removes the manual copy-paste hop between the browser and the agent.
+// Hosted ACP runs do not use this queue.
 package queue
 
 import (
@@ -26,6 +25,17 @@ const (
 	JobVerify  JobType = "verify"
 	JobExtend  JobType = "extend"
 	JobCorrect JobType = "correct"
+	// JobCheck is "Check my work": check the learner's code in Path against
+	// Part.
+	JobCheck JobType = "check"
+	// JobNew is "New tutorial": run the /lathe protocol on Command, the full
+	// `/lathe <topic> …` invocation with the reader's pre-answered inputs.
+	// Slug is empty: the worker's session picks and stores it.
+	JobNew JobType = "new"
+	// JobShelf is "Sort my shelves…" or a shelf's "Suggest a split": run
+	// the /lathe-shelf protocol on Command (`/lathe-shelf sort` or
+	// `/lathe-shelf split <id>`), which records proposals only.
+	JobShelf JobType = "shelf"
 )
 
 // State tracks a job through its short life: queued (waiting for a worker),
@@ -42,7 +52,8 @@ const (
 
 // Job is a unit of work enqueued by the browser and claimed by a worker. The
 // fields populated depend on Type: verify needs only Slug; extend adds optional
-// Guidance; ask adds Part, Question, and (on completion) Answer.
+// Guidance; ask adds Part, Question, and (on completion) Answer; check adds
+// Part and Path (the learner's workspace); new carries only Command.
 type Job struct {
 	ID       string  `json:"id"`
 	Type     JobType `json:"type"`
@@ -56,6 +67,8 @@ type Job struct {
 	// extend carry one, and the worker dispatches on that shape.
 	Excerpt   string    `json:"excerpt,omitempty"`
 	Note      string    `json:"note,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Command   string    `json:"command,omitempty"`
 	State     State     `json:"state"`
 	Answer    string    `json:"answer,omitempty"`
 	CreatedAt time.Time `json:"created_at"`

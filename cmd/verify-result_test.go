@@ -19,12 +19,13 @@ func resetVerifyResultFlags(t *testing.T) {
 		verifyResultError = ""
 		verifyResultCheckedAt = ""
 		verifyResultRepoCommit = ""
+		verifyResultCode = ""
 	})
 }
 
 func TestVerifyResultRecordsVerified(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	tutDir := writeTutorial(t, homeDir, "test-slug", store.StatusVerifying, []string{"part-01.md"})
 
 	resetVerifyResultFlags(t)
@@ -54,7 +55,7 @@ func TestVerifyResultRecordsVerified(t *testing.T) {
 
 func TestVerifyResultRecordsFailure(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	tutDir := writeTutorial(t, homeDir, "test-slug", store.StatusVerifying, []string{"part-01.md", "part-02.md"})
 
 	resetVerifyResultFlags(t)
@@ -80,7 +81,7 @@ func TestVerifyResultRecordsFailure(t *testing.T) {
 
 func TestVerifyResultVerifyingDoesNotWriteResultFile(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	tutDir := writeTutorial(t, homeDir, "test-slug", store.StatusUnverified, []string{"part-01.md"})
 
 	resetVerifyResultFlags(t)
@@ -103,7 +104,7 @@ func TestVerifyResultVerifyingDoesNotWriteResultFile(t *testing.T) {
 
 func TestVerifyResultVerifyingRejectsWhileExtending(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	writeTutorial(t, homeDir, "test-slug", store.StatusExtending, []string{"part-01.md"})
 
 	resetVerifyResultFlags(t)
@@ -115,7 +116,7 @@ func TestVerifyResultVerifyingRejectsWhileExtending(t *testing.T) {
 
 func TestVerifyResultRejectsBadStatus(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	writeTutorial(t, homeDir, "test-slug", store.StatusUnverified, []string{"part-01.md"})
 
 	resetVerifyResultFlags(t)
@@ -127,7 +128,7 @@ func TestVerifyResultRejectsBadStatus(t *testing.T) {
 
 func TestVerifyResultRePinsRepoCommit(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	tutDir := filepath.Join(homeDir, ".lathe", "tutorials", "onboard")
 	if err := os.MkdirAll(tutDir, 0755); err != nil {
 		t.Fatal(err)
@@ -163,7 +164,7 @@ func TestVerifyResultRePinsRepoCommit(t *testing.T) {
 
 func TestVerifyResultLeavesRepoCommitAloneWithoutTheFlag(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setHome(t, homeDir)
 	tutDir := filepath.Join(homeDir, ".lathe", "tutorials", "onboard")
 	if err := os.MkdirAll(tutDir, 0755); err != nil {
 		t.Fatal(err)
@@ -185,5 +186,43 @@ func TestVerifyResultLeavesRepoCommitAloneWithoutTheFlag(t *testing.T) {
 	got, _ := store.ReadMetadata(tutDir)
 	if got.RepoCommit != old {
 		t.Errorf("RepoCommit = %q, want it unchanged at %q", got.RepoCommit, old)
+	}
+}
+
+func TestVerifyResultCodeRequiresTerminalRun(t *testing.T) {
+	homeDir := t.TempDir()
+	setHome(t, homeDir)
+	writeTutorial(t, homeDir, "test-slug", store.StatusVerifying, []string{"part-01.md"})
+
+	for _, status := range []string{"verifying", "skipped"} {
+		resetVerifyResultFlags(t)
+		verifyResultStatus = status
+		verifyResultCode = t.TempDir()
+		if err := verifyResultCmd.RunE(verifyResultCmd, []string{"test-slug"}); err == nil {
+			t.Errorf("--code with --status %s should be rejected", status)
+		}
+	}
+}
+
+func TestVerifyResultCodeRecordsStatusEvenWhenSnapshotFails(t *testing.T) {
+	homeDir := t.TempDir()
+	setHome(t, homeDir)
+	tutDir := writeTutorial(t, homeDir, "test-slug", store.StatusVerifying, []string{"part-01.md"})
+
+	resetVerifyResultFlags(t)
+	verifyResultStatus = "verified"
+	verifyResultCode = t.TempDir() // not a git repo
+	if err := verifyResultCmd.RunE(verifyResultCmd, []string{"test-slug"}); err == nil {
+		t.Fatal("expected an error for a non-repo --code dir")
+	}
+	got, err := store.ReadMetadata(tutDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.StatusVerified {
+		t.Errorf("Status = %q, want verified even though the snapshot failed", got.Status)
+	}
+	if _, err := os.Stat(filepath.Join(tutDir, store.CodeDirName)); !os.IsNotExist(err) {
+		t.Errorf("no snapshot should exist (stat err = %v)", err)
 	}
 }

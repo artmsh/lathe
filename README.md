@@ -1,5 +1,5 @@
 <h1 align="center">Lathe</h1>
-<p align="center">Agent skills and a Go CLI that write hands-on programming tutorials for you to work through by hand in a local reader.</p>
+<p align="center">Agent skills, a Go CLI, and a reader for hands-on programming tutorials you work through by hand.</p>
 <p align="center">
   <b>Stage:</b> beta · <b>Target:</b> personal fork, published as-is · <b>License:</b> <a href="LICENSE">MIT</a>
   <br>
@@ -8,171 +8,178 @@
   <a href="#install">Install</a> · <a href="#usage">Usage</a> · <a href="#comparison">Comparison</a> · <a href="#serving">Serving</a> · <a href="AGENTS.md">Architecture</a> · <a href="https://github.com/devenjarvis/lathe">Upstream</a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/reading-dark.png">
-    <img src="docs/img/reading-light.png" width="600" alt="Screenshot of the Lathe reader showing part 1 of a demo tutorial with its verified badge, sources, Go code and an aside.">
-  </picture>
-</p>
-<p align="center"><sub>Demo tutorial served by this checkout; regenerate with <a href="docs/img/capture.sh">docs/img/capture.sh</a>.</sub></p>
+<p align="center"><img src="docs/img/read-tutorial.png" width="800" alt="A Lathe tutorial with the reading pane on the left and the agent panel docked on the right."></p>
 
 > [!WARNING]
-> **Beta.** This fork has no releases, changelog or compatibility promise of its own, so you build it from `main`, and flags, metadata fields and skills can change from one commit to the next. All 385 Go test functions and the CI gate (`mage check`) pass on the current `main`, and the fork's owner runs `lathe serve` from it as a systemd service on NixOS. No exit criterion is published: upstream is at v0.5.0 and states no 1.0 criteria.
+> **Beta.** This fork is built from `main` and publishes no releases or compatibility promise of its own. Flags, metadata fields, and skills can change between commits.
 
 ## Rationale
 
-Upstream [Lathe](https://github.com/devenjarvis/lathe) writes a tutorial on a topic you name and
-serves it in a local reader; its author explains why it exists, and how it handles
-hallucinations, in the [upstream README](https://github.com/devenjarvis/lathe#why-does-this-exist).
-This fork needed two things upstream does not do: guides to repositories the owner already works
-in that notice when the code moves on, and a reader that runs as a service behind a reverse
-proxy instead of on one machine's loopback. Upstream's work after v0.5.0 went to a desktop app
-and a hosted agent panel, so the fork branches from the v0.5.0 release and keeps the CLI and the
-browser reader.
+Lathe takes a topic you name and gives you a tutorial to work through in its reader.
+This fork adds guides for repositories you already use, tracks when their code excerpts
+drift, and supports running the reader behind an authenticating reverse proxy. It also
+includes upstream's desktop shell, library shelves, and optional hosted agent.
+[Upstream rationale](https://github.com/devenjarvis/lathe#why-does-this-exist)
 
 ## Features
 
-- Nine skills, embedded in the binary, install into Claude Code, Cursor, Codex, Gemini CLI,
-  opencode, Cline, Windsurf or Antigravity with `lathe skills install`.
-- `/lathe-onboard` writes a guide to an existing repository with code excerpts pinned to a
-  commit, and `lathe drift` classifies each excerpt as `ok`, `moved`, `renamed`, `changed` or
-  `broken` against `HEAD`.
-- `/lathe-verify` follows a tutorial in a scratch directory and records `verified`, `failed` or
-  `skipped` on it.
-- The reader has an inline corrector for a text selection, and `lathe serve` runs behind a
-  reverse proxy with `--bind` and `--public-origin`.
-- The binary never runs a model: its only subprocesses are `git` and the browser opener.
+- Write and read single- or multi-part tutorials with source links, model attribution,
+  a selectable writing voice, and exercise checklists.
+- Browse shelves, search by title, topic, tag, repository, or tool version, and recover
+  removed tutorials from the Trash.
+- Ask questions, verify a tutorial, check your own work for hints, and write the next
+  part. Select text in the reader to request an inline correction.
+- Create a repository guide with `/lathe-onboard`. Anchored excerpts carry file and line
+  references back to a pinned commit. `lathe drift` detects which ones need attention.
+- Run the same reader in your browser or in the desktop build. Mermaid diagrams and math
+  render using assets bundled with the binary.
 
 ## Comparison
 
-Compared with upstream `main` at `81d03e6` (2026-11-07); its latest release is v0.5.0.
+Compared with [upstream main at `b486e7e`](https://github.com/devenjarvis/lathe/tree/b486e7e).
 
-| | This fork | [Upstream](https://github.com/devenjarvis/lathe) |
+| Capability | This fork | Upstream |
 |---|---|---|
-| Guides to existing repositories | `/lathe-onboard`, `lathe drift` | no |
-| `serve` behind a proxy | `--bind`, `--public-origin` | no `--bind` or `--public-origin` |
-| Agent in the reader | `/lathe-work` loop | hosted agent panel over ACP (experimental), and `/lathe-work` |
-| Desktop app | no | macOS app, signed and notarized |
-| Only on one side | `/lathe-correct`, `/lathe-onboard`, `principal` voice | `/lathe-check`, `/lathe-shelf` |
-| Install | build from source with Go 1.25, or `package.nix` | Homebrew cask, `install.sh`, `go install` with Go 1.26+ |
-
-Upstream is the better choice for released binaries, the desktop app and its features after
-v0.5.0.
+| Existing-repository guides | `/lathe-onboard`, anchored excerpts, `lathe drift` | — |
+| Reverse-proxy serving | `--bind`, `--public-origin`, `--tutorials-dir` | — |
+| Inline correction | `/lathe-correct` and the reader's selection popup | — |
+| Reader and library | Browser and desktop builds, shelves, Trash, check my work | Browser and desktop builds, shelves, Trash, check my work |
+| Agent integration | Hosted agent over ACP, `/lathe-work`, pasteable commands | Hosted agent over ACP, `/lathe-work`, pasteable commands |
+| Installation | Go 1.26+ source build or Nix package | Published binaries, Homebrew cask, `install.sh`, `go install` |
 
 ## Install
 
 ```sh
 git clone https://github.com/artmsh/lathe
 cd lathe
-go build -o lathe   # Go 1.25+, then put ./lathe on your PATH
+go build -o lathe   # Go 1.26+, then put ./lathe on your PATH
 ```
 
-`brew install devenjarvis/tap/lathe`, `install.sh` (this repository's copy also downloads `devenjarvis/lathe` releases) and `go install github.com/devenjarvis/lathe@latest` all install upstream v0.5.0, which has none of the fork-only features above.
+The Nix package and default Go build produce the CLI, which includes the browser reader.
+Run `nix-build` against nixpkgs with Go 1.26 or later to get `./result/bin/lathe`.
+Use `nix-shell` for the development tools. See [package.nix](package.nix) for using the
+derivation with a pinned checkout.
 
-<details>
-<summary>Nix</summary>
+To build the desktop shell from this fork, run `go build -tags desktop,production -o lathe`
+and open it with `./lathe app`. The desktop build uses Wails and has platform-specific
+dependencies and packaging steps. [Desktop build notes](docs/desktop.md)
 
-`package.nix` is the derivation and `default.nix` calls it, so `nix-build` leaves the binary in `./result/bin/lathe` and `nix-shell` provides Go, mage, golangci-lint and git. Both ask for Go 1.25 (`buildGo125Module`, `go_1_25`), which nixpkgs 26.11pre has removed, so against that nixpkgs they fail to evaluate; `pkgs.callPackage ./package.nix { }` with the default Go builder evaluates there. The comments at the top of [`package.nix`](package.nix) show how a NixOS or nix-darwin configuration calls it with a pinned `rev`.
-
-</details>
+Homebrew's `devenjarvis/tap/lathe` cask, `install.sh` in this checkout, and
+`go install github.com/devenjarvis/lathe@latest` install upstream releases.
 
 ## Usage
 
-The skills are embedded in the binary. Install them into the project where your coding agent runs; `--agent` takes `cursor`, `codex`, `gemini`, `opencode`, `cline`, `windsurf`, `antigravity` or `all`, and `--user` installs into the home directory for every agent except Cursor and Windsurf:
+Install the embedded skills where your coding agent runs. The default target is Claude
+Code. `--agent` also accepts `cursor`, `codex`, `gemini`, `opencode`, `cline`, `windsurf`,
+`antigravity`, and `all`. `--user` installs to your home directory for all targets except
+Cursor and Windsurf.
 
 ```sh
-lathe skills install                 # Claude Code: ./.claude/skills/
-lathe skills install --agent codex   # Codex: ./.agents/skills/
+lathe skills install
+lathe skills install --agent codex
 ```
 
-```text
-Claude Code -> .claude/skills
-  wrote .claude/skills/lathe/SKILL.md
-  …
-  wrote .claude/skills/lathe-work/SKILL.md
+In that agent session, run `/lathe build a digital synth in Zig`. Open the browser
+reader with `lathe serve` at `http://localhost:4242`.
 
-Installed 9 skill file(s).
-```
+<p align="center"><img src="docs/img/library-light.png" width="800" alt="The Lathe library with a sidebar, a Pick up where you left off row, and tutorial covers grouped by shelf."></p>
 
-In the agent session, ask for a tutorial, then open the reader from any terminal:
+### Work with an agent
 
-```text
-/lathe build a digital synth in Zig
-```
+The reader can host an agent you configure on the machine running Lathe via the
+[Agent Client Protocol](https://agentclientprotocol.com). Pick an installed ACP agent in
+the reader's setup or pass `lathe serve --agent '<command>'`. The coding agent makes model
+calls under its own configured login and plan. Lathe supplies the skill instructions and
+records results through its CLI or equivalent MCP tools.
 
-```sh
-lathe serve
-```
-
-```text
-Serving tutorials at http://localhost:4242
-Live mode: run /lathe-work in your coding agent to drive Ask/Verify/Extend here (otherwise the buttons hand you a command to paste).
-```
-
-<p align="center"><img src="docs/img/library-light.png" width="600" alt="Screenshot of the Lathe library page listing four demo tutorials with status badges, tool versions and tags."></p>
+Run `/lathe-work` in your existing coding-agent session to connect it to the reader.
+For actions supported by more than one path, the reader uses the configured hosted agent,
+then the connected worker, then a command you can paste manually. The inline corrector and Ask, Verify, and Extend for repository guides use the
+worker or the pasteable command. Repository-guide work needs access to the original
+checkout.
 
 | Skill | What it does |
 |---|---|
-| `/lathe <topic>` | Writes a single- or multi-part tutorial, records its sources, model and voice, and stores it |
-| `/lathe-onboard [path]` | Writes a guide to an existing repository whose code excerpts are anchored to files and pinned to `HEAD` |
-| `/lathe-verify <slug>` | Follows a tutorial in a `mktemp -d` scratch dir, or drift-checks a guide, and records `verified`, `failed` or `skipped` |
+| `/lathe <topic>` | Writes a single- or multi-part tutorial and records its sources, model, and voice |
+| `/lathe-onboard [path]` | Writes a guide to an existing repository with code excerpts pinned to `HEAD` |
+| `/lathe-verify <slug>` | Follows a tutorial in a scratch directory or reviews an onboarding guide for drift |
 | `/lathe-extend <slug>` | Writes the next part |
 | `/lathe-ask <slug> <part>` | Answers a question about a part |
-| `/lathe-correct <slug> <part>` | Applies a correction you typed against a text selection in the reader |
+| `/lathe-check <slug> <part>` | Checks a scratch copy of your code and gives progressive hints |
+| `/lathe-correct <slug> <part>` | Applies a correction you typed against a text selection |
 | `/lathe-tag <slug>` | Picks search tags |
-| `/lathe-voice [name]` | Authors a custom writing voice, saved to `~/.lathe/voices/` |
-| `/lathe-work` | Runs a worker loop so the reader's Ask, Verify, Add-a-part and corrector run in this session |
+| `/lathe-shelf sort\|split <id>` | Proposes library shelf assignments or a split for one shelf |
+| `/lathe-voice [name]` | Authors a writing voice |
+| `/lathe-work` | Runs a worker that handles jobs from the reader in this session |
 
-Without a `/lathe-work` session, Ask, Verify, Add-a-part and the corrector hand you the `/lathe-*` command to paste instead. The binary never runs a model: its only subprocesses are `git` and the browser opener, so all model work stays in your interactive agent session. Three voices ship built in (`plainspoken`, the default, plus `companion` and `principal`); `lathe voice list` and `lathe voice set-default <name>` manage them.
+Three voices ship built in. `plainspoken` is the default, alongside `companion` and
+`principal`. Use Settings › Voices or `lathe voice set-default <name>` to pick a
+default.
 
-An onboarding guide can go stale as its repository moves on. `lathe drift <slug>` diffs the pinned commit against `HEAD` and classifies every anchored excerpt as `ok`, `moved`, `renamed`, `changed` or `broken`; `changed` or `broken` marks the guide `stale`, and `/lathe-verify` re-pins it once the prose is checked. The reader's **Check for drift** button runs the same check without an agent.
+### Check a guide for drift
 
-```text
-routes — pinned 3b0f7570, HEAD 3b0f7570
-1 ok
-clean — no drift detected; status unchanged (unverified)
-```
+`lathe drift <slug>` compares the guide's pinned commit with `HEAD` and classifies
+each excerpt as `ok`, `moved`, `renamed`, `changed`, or `broken`. A changed or
+broken excerpt marks the guide `stale`. Run `/lathe-verify <slug>` to review the prose
+and update its pin. **Check for drift** in the reader runs the Git comparison on the
+machine serving the guide and needs a checkout there.
 
-Tutorials live in `~/.lathe/tutorials/<slug>/` as `metadata.json` plus one markdown file per part; [AGENTS.md](AGENTS.md) documents the fields and status values.
+Tutorials live in `~/.lathe/tutorials/<slug>/` as `metadata.json` and one Markdown
+file per part. Verification can keep runnable code snapshots as Git tags in the
+tutorial's `code/` directory. Reading progress, exercises, workspaces, and check
+results live beside the tutorial. By default, shelves, the Trash, and custom
+voices live under `~/.lathe/`. [Storage and architecture](AGENTS.md)
 
 ## Serving
 
-`lathe serve` binds loopback, has no authentication and exposes a delete endpoint, so widen `--bind` only behind a reverse proxy that authenticates. Requests that change state must pass a same-origin check; read-only pages stay open.
+`lathe serve` listens on loopback by default. Lathe relies on the reverse proxy for
+authentication when you widen the bind address. Give access only to people who can act
+as the server's user in Lathe. The reader can change the library and, when an ACP agent
+is configured, send work to the agent under the server user's account. Lathe checks the origin of state-changing browser requests against the configured
+public hostname or the Host forwarded by the proxy.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--port` | `4242` | Listen port |
 | `--bind` | `127.0.0.1` | Listen address |
-| `--public-origin` | none | URL the proxy serves Lathe at; with a non-loopback `--bind`, state-changing requests fail without it; implies `--no-open` |
-| `--no-open` | off | Do not open a browser on start |
-| `--tutorials-dir` | `~/.lathe/tutorials` | Library to serve; overrides `$LATHE_TUTORIALS_DIR`; must exist |
+| `--public-origin` | none | Public URL to advertise. Adds its hostname to the browser mutation check and implies `--no-open` |
+| `--no-open` | off | Start without opening a browser |
+| `--tutorials-dir` | `~/.lathe/tutorials` | Existing library to serve. Overrides `$LATHE_TUTORIALS_DIR` |
+| `--agent` | configured agent, if any | Command that runs the hosted ACP agent |
 
 ```sh
 lathe serve --bind 0.0.0.0 --public-origin https://lathe.example.com --tutorials-dir /srv/tutorials
 ```
 
+Set `LATHE_TUTORIALS_DIR` to the same existing directory for CLI commands that
+should use that library. Hosted agents inherit the server's library path. Local
+workers find the server through `~/.lathe/serve.json`. For a worker on another
+machine, set the server URL with `lathe work --server`.
+
+Custom libraries keep shelf metadata and proposals in `.lathe-shelves.json`
+and `.lathe-shelf-suggestions.json`, and trashed tutorials in `.lathe-trash/`.
+Include those paths when syncing the library.
+
 ## Scope
 
-For developers who learn a new domain by typing the code themselves and want an LLM to write the
-tutorial, then answer questions, verify and extend it, from Claude Code, Cursor, Codex, Gemini
-CLI, opencode, Cline, Windsurf or Antigravity. Not for publishing tutorials to other people,
-which upstream rules out, or for anyone who wants released binaries, the desktop app or
-upstream's later features (see [Comparison](#comparison)). Personal fork, published as-is:
-issues are disabled here, and upstream's tracker covers upstream's code, not the fork-only
-features.
+Lathe supports personal learning by working through the code yourself. This fork is
+published as-is, with issues disabled. [Upstream project](https://github.com/devenjarvis/lathe)
 
 ## Limitations
 
-- Upstream's author tests on Claude Code on macOS only; the other seven agent targets receive the same skills (Cursor as translated slash commands) without that testing.
-- Verification runs under your agent's normal permission model. The scratch directory keeps build output out of your repository but is not a sandbox.
-- `nix-build` and `nix-shell` need a nixpkgs that still provides Go 1.25 (see [Nix](#install)).
+- Verification requires the tutorial's toolchain. A missing tool yields a skipped run.
+- Verification in an interactive agent runs with that agent's usual permissions. Hosted
+  ACP jobs use a Lathe policy on file and terminal requests the agent sends through ACP.
+  The agent's own tools can operate outside that policy, and the scratch directory is
+  not an OS sandbox.
 
 ## Development
 
 ```sh
 go test ./...
 go vet ./...
-mage check   # the CI gate: gofmt, vet, golangci-lint, go test -race, skills parity, build
+mage check   # formatting, vet, lint, race tests, skill parity, and build
 ```
 
-`mage check` needs mage and golangci-lint; `nix-shell` provides both on a nixpkgs that still has Go 1.25. Skills are edited in `.claude/skills/` and mirrored into the binary with `mage skills`. [CONTRIBUTING.md](CONTRIBUTING.md) describes upstream's pull-request workflow and [AGENTS.md](AGENTS.md) the architecture.
+Edit skills in `.claude/skills/` and regenerate their embedded copies with `mage skills`.
+`nix-shell` provides Mage and golangci-lint. [Contributing](CONTRIBUTING.md)

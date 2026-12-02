@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,9 @@ func makeTestTutorial(t *testing.T, dir, slug string, series bool) string {
 	}
 	if series {
 		tut.Parts = []string{"part-01.md", "part-02.md"}
-		for _, p := range tut.Parts {
-			if err := os.WriteFile(filepath.Join(tutDir, p), []byte("# "+p), 0644); err != nil {
+		for i, p := range tut.Parts {
+			heading := fmt.Sprintf("# Part %02d\n", i+1)
+			if err := os.WriteFile(filepath.Join(tutDir, p), []byte(heading), 0644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -85,12 +87,17 @@ func tutorialCard(t *testing.T, body, slug string) string {
 	if start < 0 {
 		t.Fatalf("missing tutorial card wrapper for %q; body excerpt:\n%s", slug, body)
 	}
-	endMarker := "</form>\n    </div>\n  </div>"
-	end := strings.Index(body[slugIdx:], endMarker)
+	// The cover ends with its ⋯ menu, whose last item is Move to Trash.
+	trash := strings.Index(body[slugIdx:], `action="/-/delete/`+slug+`"`)
+	if trash < 0 {
+		t.Fatalf("tutorial card for %q has no Move to Trash; body excerpt:\n%s", slug, body[slugIdx:])
+	}
+	endMarker := "</details>"
+	end := strings.Index(body[slugIdx+trash:], endMarker)
 	if end < 0 {
 		t.Fatalf("tutorial card for %q not closed; body excerpt:\n%s", slug, body[slugIdx:])
 	}
-	return body[start : slugIdx+end+len(endMarker)]
+	return body[start : slugIdx+trash+end+len(endMarker)]
 }
 
 func TestDeleteRejectsForeignOrigin(t *testing.T) {
@@ -254,7 +261,7 @@ func TestListPageRendersTagsAndControls(t *testing.T) {
 	}
 
 	srv := serve.NewServer(dir)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/?view=all", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
@@ -325,7 +332,7 @@ func TestListPageRendersCardsAndVersions(t *testing.T) {
 	mk("standalone", "", nil, now.Add(-2*time.Hour), nil)
 
 	srv := serve.NewServer(dir)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/?view=all", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 	body := w.Body.String()
@@ -449,15 +456,37 @@ func TestTutorialPage(t *testing.T) {
 		t.Error("GET /test-tutorial/ response does not contain page content")
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, `id="saveProgressButton"`) {
-		t.Error("tutorial page missing floating desktop progress control")
+	// Progress saves itself: wide screens get a quiet "Place saved" note in
+	// the masthead (a button that saves again), not a floating button.
+	if strings.Contains(body, `id="saveProgressButton"`) {
+		t.Error("the floating Save progress button should be gone")
+	}
+	if !strings.Contains(body, `<button type="button" id="placeSaved" class="place-saved" data-progress-save hidden>Place saved</button>`) {
+		t.Error("tutorial page missing the masthead Place saved note")
 	}
 	dockButtonMarkup := `<button type="button" class="btn btn-ghost btn-sm progress-button" data-progress-save>Save progress</button>`
 	if strings.Count(body, dockButtonMarkup) != 1 {
 		t.Errorf("tutorial page should render one dock progress control; body excerpt:\n%s", body)
 	}
 	if !strings.Contains(body, `id="progressStatus"`) {
-		t.Error("tutorial page missing progress status live region")
+		t.Error("tutorial page missing the progress toast")
+	}
+	// The toast is visual only, so background saves stop interrupting the reader;
+	// what must be spoken lives in a separate announced region.
+	if !strings.Contains(body, `<p id="progressStatus" class="progress-status" aria-hidden="true"></p>`) {
+		t.Error("progress toast should stay visual only (aria-hidden, no live semantics)")
+	}
+	if got := strings.Count(body, `<p id="statusAnnouncer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>`); got != 1 {
+		t.Errorf("tutorial page should carry exactly one announced status region, got %d", got)
+	}
+	// An author display rule beats the browser's [hidden] rule, which would leave
+	// a dismissed element on screen and in the accessibility tree: the live nudge
+	// is display:flex, so its Dismiss button would do nothing a reader could hear.
+	if !strings.Contains(body, `[hidden]{display:none !important}`) {
+		t.Error("stylesheet must let the hidden attribute override component display rules")
+	}
+	if !strings.Contains(body, `<div id="liveNudge" class="live-nudge" role="status" hidden>`) {
+		t.Error("the live nudge should ship hidden, to be revealed by its own script")
 	}
 	if !strings.Contains(body, `data-slug="test-tutorial"`) || !strings.Contains(body, `data-part="index.md"`) {
 		t.Error("tutorial page missing progress routing data on progress bar")
@@ -545,10 +574,14 @@ func TestBylineShowsModelAndVoiceReveal(t *testing.T) {
 		t.Error("byline should name the recorded voice")
 	}
 	// The body must be rendered markdown: companion's spec opens with "# Companion",
-	// so the reveal should carry a rendered <h1> with that text — never the literal
-	// "# Companion" markdown.
-	if !strings.Contains(header, ">Companion</h1>") {
+	// so the reveal carries a rendered heading with that text — never the literal
+	// "# Companion" markdown. The heading is shifted down one level because the
+	// reveal is a fragment inside a page whose article title owns the h1.
+	if !strings.Contains(header, ">Companion</h2>") {
 		t.Errorf("voice-reveal body should render the spec markdown to HTML; header:\n%s", header)
+	}
+	if strings.Contains(header, ">Companion</h1>") {
+		t.Error("voice-reveal headings must nest below the article h1, not compete with it")
 	}
 	if strings.Contains(header, "# Companion") {
 		t.Error("voice-reveal body should not contain raw markdown heading syntax")
@@ -641,7 +674,7 @@ func TestBylineShowsSnapshottedCustomVoiceWhenUnresolved(t *testing.T) {
 	if !strings.Contains(header, `class="voice-reveal"`) {
 		t.Errorf("byline missing reveal for snapshotted custom voice; header:\n%s", header)
 	}
-	if !strings.Contains(header, ">My Custom Voice</h1>") || !strings.Contains(header, "Short paragraphs and sharp edges.") {
+	if !strings.Contains(header, ">My Custom Voice</h2>") || !strings.Contains(header, "Short paragraphs and sharp edges.") {
 		t.Errorf("byline missing rendered custom voice snapshot; header:\n%s", header)
 	}
 }
@@ -678,7 +711,7 @@ func TestBylineFindsLegacyCustomVoiceBesideTutorialLibrary(t *testing.T) {
 	srv.Handler().ServeHTTP(w, req)
 
 	header := articleHeader(t, w.Body.String())
-	if !strings.Contains(header, `class="voice-reveal"`) || !strings.Contains(header, ">Legacy Voice</h1>") {
+	if !strings.Contains(header, `class="voice-reveal"`) || !strings.Contains(header, ">Legacy Voice</h2>") {
 		t.Errorf("byline should resolve legacy custom voice beside tutorial library; header:\n%s", header)
 	}
 }
@@ -714,8 +747,9 @@ func makeSeriesTutorialWithParts(t *testing.T, dir, slug string, numParts int) {
 		Parts:   parts,
 		Created: time.Now(),
 	}
-	for _, p := range parts {
-		if err := os.WriteFile(filepath.Join(tutDir, p), []byte("# "+p), 0644); err != nil {
+	for i, p := range parts {
+		heading := fmt.Sprintf("# Part %02d\n", i+1)
+		if err := os.WriteFile(filepath.Join(tutDir, p), []byte(heading), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -754,7 +788,7 @@ func TestSeriesPartPrevNext(t *testing.T) {
 			// The breadcrumb part segment now lives inside the part-picker's
 			// <summary> (a <details> disclosure listing every part); the ›
 			// separator still precedes it.
-			if !strings.Contains(body, `<span class="sep">›</span>`) {
+			if !strings.Contains(body, `<span class="sep" aria-hidden="true">›</span>`) {
 				t.Errorf("missing breadcrumb separator for %s", tc.part)
 			}
 			wantCrumb := `<summary>` + tc.wantCrumb
@@ -831,6 +865,19 @@ func TestSeriesSidebarAndBottomList(t *testing.T) {
 	// The persistent top bar carries the back-link to the list page.
 	if !strings.Contains(body, `class="back-link"`) || !strings.Contains(body, "All tutorials") {
 		t.Error("page missing back-link to /")
+	}
+
+	// The narrow-viewport TOC drawer keeps its visible label as plain text on a
+	// named nav landmark. It must not inject a page-chrome heading: it renders
+	// ahead of the article h1, so an h3 there both outranks and precedes it.
+	if !strings.Contains(body, `<nav id="sidebar" aria-label="Tutorial navigation">`) {
+		t.Error("sidebar nav should carry an accessible name")
+	}
+	if !strings.Contains(body, `<p class="toc-label">On this page</p>`) {
+		t.Error("sidebar TOC should keep its visible 'On this page' label")
+	}
+	if strings.Contains(body, `<h3 class="toc-label">`) {
+		t.Error("sidebar TOC label must not be a heading")
 	}
 
 	// The on-page TOC now lives in the right-edge section rail (#tocRail), with one
@@ -957,7 +1004,7 @@ func TestNonSeriesNoPartNav(t *testing.T) {
 	if strings.Contains(body, `class="part-nav"`) {
 		t.Error("non-series tutorial should not render part-nav block")
 	}
-	if strings.Contains(body, `<span class="sep">`) {
+	if strings.Contains(body, `<span class="sep" aria-hidden="true">`) {
 		t.Error("non-series tutorial should not render breadcrumb separator")
 	}
 }
@@ -974,7 +1021,10 @@ func TestProvenanceSourcesRendered(t *testing.T) {
 		Status:  store.StatusUnverified,
 		Created: time.Now(),
 		Parts:   []string{"part-01.md"},
-		Sources: []string{"https://ziglang.org/documentation/master/#comptime"},
+		Sources: []store.Source{
+			{URL: "https://ziglang.org/documentation/master/#comptime"},
+			{Title: "MCP architecture overview", URL: "https://modelcontextprotocol.io/docs/learn/architecture"},
+		},
 	}
 	if err := os.WriteFile(filepath.Join(tutDir, "part-01.md"), []byte("# Part 1"), 0644); err != nil {
 		t.Fatal(err)
@@ -991,11 +1041,75 @@ func TestProvenanceSourcesRendered(t *testing.T) {
 	// Provenance now renders in the article-header block atop <main>, no longer
 	// in the (relocated) sidebar.
 	header := articleHeader(t, w.Body.String())
-	if !strings.Contains(header, "Researched against 1 source") {
+	if !strings.Contains(header, "Researched against 2 sources") {
 		t.Error("article-header missing the 'Researched against N sources' provenance line")
 	}
 	if !strings.Contains(header, "https://ziglang.org/documentation/master/#comptime") {
 		t.Error("article-header missing the consulted source link")
+	}
+	// An untitled source falls back to its URL as link text; a titled one shows
+	// the title, so a screen reader's link list is readable instead of a list of
+	// raw URLs.
+	titled := `<a href="https://modelcontextprotocol.io/docs/learn/architecture" rel="noopener noreferrer" target="_blank">MCP architecture overview</a>`
+	if !strings.Contains(header, titled) {
+		t.Errorf("article-header should use a source's title as its link text; header:\n%s", header)
+	}
+}
+
+// A tutorial page renders each fenced block as a labelled artifact, and carries
+// exactly one page-level status region for copy feedback however many command
+// blocks the part has.
+func TestTutorialPageRendersTutorialBlocks(t *testing.T) {
+	dir := t.TempDir()
+	tutDir := filepath.Join(dir, "blocks")
+	if err := os.MkdirAll(tutDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# Blocks\n\nRun this:\n\n```bash\nls\n```\n\nExpected output:\n\n```text\nfile.txt\n```\n"
+	if err := os.WriteFile(filepath.Join(tutDir, "part-01.md"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tut := &store.Tutorial{Slug: "blocks", Title: "Blocks", Status: store.StatusUnverified, Parts: []string{"part-01.md"}}
+	if err := store.WriteMetadata(tutDir, tut); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := serve.NewServer(dir)
+	req := httptest.NewRequest(http.MethodGet, "/blocks/part-01.md", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	page := w.Body.String()
+
+	if !strings.Contains(page, `<div class="tutorial-block tutorial-block-command">`) {
+		t.Error("command block should render as a labelled container")
+	}
+	if !strings.Contains(page, `<p class="tutorial-block-label">Command · bash</p>`) {
+		t.Error("command block should carry its label as text a reader hears once")
+	}
+	if !strings.Contains(page, `>Copy command</button>`) {
+		t.Error("command block should offer a copy button")
+	}
+	if !strings.Contains(page, `<div class="tutorial-block tutorial-block-output">`) || !strings.Contains(page, "<samp>") {
+		t.Error("output block should render as a labelled container containing samp")
+	}
+	// A figure boundary announces its name on entry and again on exit, and still
+	// does not let the reader skip the block, so blocks carry no figure wrapper.
+	if strings.Contains(page, "<figure") || strings.Contains(page, "<figcaption") {
+		t.Error("tutorial blocks should not wrap themselves in a figure")
+	}
+	// One h1 per page: the part title from the body, not the tutorial name in the
+	// chrome. Two h1s split the outline a reader navigates by.
+	if got := strings.Count(page, "<h1"); got != 1 {
+		t.Errorf("part page should carry exactly one h1, got %d:\n%s", got, page)
+	}
+	if !strings.Contains(page, `<p class="article-title">`) {
+		t.Error("the article title should render without a heading level")
+	}
+	if got := strings.Count(page, `id="statusAnnouncer"`); got != 1 {
+		t.Errorf("page should carry exactly one announced status region, got %d", got)
+	}
+	if !strings.Contains(page, `role="status" aria-live="polite" aria-atomic="true"`) {
+		t.Error("the announced status region should be a polite status region")
 	}
 }
 
@@ -1223,7 +1337,7 @@ func TestMermaidLoaderStaysOffline(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /diagrammy/part-01.md = %d, want %d", w.Code, http.StatusOK)
 	}
-	body := w.Body.String()
+	body := strings.ReplaceAll(w.Body.String(), `\/`, "/")
 	for _, want := range []string{
 		"/_static/agentic-mermaid.min.js",
 		"renderMermaidSVG",
@@ -1272,10 +1386,7 @@ func TestStaticFontAssets(t *testing.T) {
 	// at flat /_static/<name>.woff2 (single-segment route + whitelist). Verify
 	// the .woff2 → static/fonts/ path resolution works for every bundled font.
 	fonts := []string{
-		"fraunces.woff2",
-		"newsreader.woff2",
-		"newsreader-italic.woff2",
-		"jetbrains-mono.woff2",
+		"recursive.woff2",
 	}
 	for _, name := range fonts {
 		t.Run(name, func(t *testing.T) {
@@ -1326,11 +1437,15 @@ func TestDeleteEndpointRemovesTutorial(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Errorf("POST /-/delete/doomed = %d, want %d", w.Code, http.StatusSeeOther)
 	}
-	if loc := w.Header().Get("Location"); loc != "/" {
-		t.Errorf("redirect Location = %q, want %q", loc, "/")
+	// Back to the library, with the "Moved to Trash · Undo" toast.
+	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, "/?trashed=doomed-") {
+		t.Errorf("redirect Location = %q, want /?trashed=doomed-…", loc)
 	}
 	if _, err := os.Stat(tutDir); !os.IsNotExist(err) {
 		t.Errorf("tutorial dir still exists after delete: stat err = %v", err)
+	}
+	if list, err := store.ListTrash(dir); err != nil || len(list) != 1 || list[0].Slug != "doomed" {
+		t.Errorf("delete should move the tutorial to the Trash: %+v, %v", list, err)
 	}
 }
 
@@ -1441,6 +1556,59 @@ func TestProgressEndpointRejectsForeignOrigin(t *testing.T) {
 	}
 	if tut.Progress != nil {
 		t.Errorf("foreign-origin progress wrote metadata: %+v", tut.Progress)
+	}
+}
+
+// A reader on a published hostname sends an Origin carrying the public name while
+// the reverse proxy rewrites Host to loopback. That save has to land.
+func TestProgressEndpointAcceptsProxiedOrigin(t *testing.T) {
+	dir := t.TempDir()
+	tutDir := makeTestTutorial(t, dir, "test-series", true)
+
+	srv := serve.NewServer(dir)
+	req := httptest.NewRequest(http.MethodPost, "/-/progress/test-series/part-01.md", bytes.NewBufferString(`{"ratio":0.5}`))
+	req.Host = "127.0.0.1:4242"
+	req.Header.Set("Origin", "https://lathe.example.test")
+	req.Header.Set("X-Forwarded-Host", "lathe.example.test")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("proxied-origin progress = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	tut, err := store.ReadMetadata(tutDir)
+	if err != nil {
+		t.Fatalf("ReadMetadata: %v", err)
+	}
+	if tut.Progress == nil || tut.Progress.Ratio != 0.5 {
+		t.Errorf("proxied-origin progress = %+v, want ratio 0.5", tut.Progress)
+	}
+}
+
+// The published name is not a free pass: a page served from anywhere else still
+// sends an Origin of its own, which matches neither loopback nor the host the
+// browser asked for.
+func TestProgressEndpointRejectsForeignOriginBehindProxy(t *testing.T) {
+	dir := t.TempDir()
+	tutDir := makeTestTutorial(t, dir, "test-series", true)
+
+	srv := serve.NewServer(dir)
+	req := httptest.NewRequest(http.MethodPost, "/-/progress/test-series/part-01.md", bytes.NewBufferString(`{"ratio":0.5}`))
+	req.Host = "127.0.0.1:4242"
+	req.Header.Set("Origin", "http://evil.example.com")
+	req.Header.Set("X-Forwarded-Host", "lathe.example.test")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("foreign-origin progress behind proxy = %d, want %d", w.Code, http.StatusForbidden)
+	}
+	tut, err := store.ReadMetadata(tutDir)
+	if err != nil {
+		t.Fatalf("ReadMetadata: %v", err)
+	}
+	if tut.Progress != nil {
+		t.Errorf("foreign-origin progress behind proxy wrote metadata: %+v", tut.Progress)
 	}
 }
 
@@ -2081,7 +2249,9 @@ func TestPartPageLoadsKatex(t *testing.T) {
 		t.Error("part page corrupted the TeX before it reached the browser")
 	}
 	// The KaTeX loader mirrors the mermaid one: inline script, local bundle.
-	if !strings.Contains(body, "/_static/katex.min.js") {
+	// html/template escapes the slashes inside a JS string context, so compare
+	// against the unescaped text the browser ends up with.
+	if !strings.Contains(strings.ReplaceAll(body, `\/`, "/"), "/_static/katex.min.js") {
 		t.Error("part page missing the KaTeX bundle loader")
 	}
 	if !strings.Contains(body, "renderMathInElement") {
@@ -2229,6 +2399,225 @@ func TestPartPageRendersSavedExercises(t *testing.T) {
 	}
 }
 
+func TestSeriesTitlesComeFromPartHeadings(t *testing.T) {
+	// A part's authored h1 is its title (docs/design-system.md, "Heading
+	// ownership"), so the series TOC, the part picker, and the prev/next part nav
+	// must list that text rather than the filename. Part 2 deliberately has no h1
+	// to cover the fallback.
+	dir := t.TempDir()
+	tutDir := filepath.Join(dir, "titled-series")
+	if err := os.MkdirAll(tutDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	parts := []string{"part-01.md", "part-02.md", "part-03.md"}
+	bodies := []string{
+		"# Shuffles a hand can perform\n\nProse.\n",
+		"## A part with no level-1 heading\n\nProse.\n",
+		"# Fisher-Yates in C\n\nProse.\n",
+	}
+	for i, p := range parts {
+		if err := os.WriteFile(filepath.Join(tutDir, p), []byte(bodies[i]), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tut := &store.Tutorial{
+		Slug:    "titled-series",
+		Title:   "Titled Series",
+		Status:  store.StatusVerified,
+		Parts:   parts,
+		Created: time.Now(),
+	}
+	if err := store.WriteMetadata(tutDir, tut); err != nil {
+		t.Fatal(err)
+	}
+	srv := serve.NewServer(dir)
+
+	get := func(part string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/titled-series/"+part, nil)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /titled-series/%s = %d, want %d", part, w.Code, http.StatusOK)
+		}
+		return w.Body.String()
+	}
+
+	page := get("part-01.md")
+	for _, want := range []string{
+		`<span class="title">Shuffles a hand can perform</span>`,
+		`<span class="title">Fisher-Yates in C</span>`,
+		`<span class="title">Part 02</span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("part-01 page missing series title %s", want)
+		}
+	}
+	// The filename must no longer be used as a title when the part has an h1.
+	if strings.Contains(page, `<span class="title">part-01.md</span>`) {
+		t.Error("series TOC still titles a part with its filename")
+	}
+
+	// The prev/next part nav reads the same titles: on part 2, the next card names
+	// part 3 by its heading.
+	next := get("part-02.md")
+	navStart := strings.Index(next, `class="part-nav"`)
+	if navStart < 0 {
+		t.Fatal("part-02 page missing part-nav")
+	}
+	nav := next[navStart:]
+	if !strings.Contains(nav, `<span class="title">Fisher-Yates in C</span>`) {
+		t.Errorf("next part card missing the part-03 heading; nav:\n%s", nav[:400])
+	}
+}
+
+func TestMermaidLoadersCarryFallbackAndPlainRole(t *testing.T) {
+	// The reading page must not present a diagram's source as its fallback, and
+	// the rendered SVG's role must read as a word rather than Mermaid's internal
+	// type id. Both live in the inline loader, so assert on the served page.
+	dir := t.TempDir()
+	tutDir := filepath.Join(dir, "diagrammed")
+	if err := os.MkdirAll(tutDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# Diagrammed\n\n```mermaid\nflowchart TD\n    A --> B\n```\n"
+	if err := os.WriteFile(filepath.Join(tutDir, "part-01.md"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tut := &store.Tutorial{Slug: "diagrammed", Title: "Diagrammed", Status: store.StatusVerified, Parts: []string{"part-01.md"}, Created: time.Now()}
+	if err := store.WriteMetadata(tutDir, tut); err != nil {
+		t.Fatal(err)
+	}
+	srv := serve.NewServer(dir)
+	req := httptest.NewRequest(http.MethodGet, "/diagrammed/part-01.md", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /diagrammed/part-01.md = %d, want %d", w.Code, http.StatusOK)
+	}
+	page := w.Body.String()
+	for _, want := range []string{
+		"data-mermaid-state",              // the pending/failed marker
+		"diagram-unavailable",             // the visible fallback note
+		"aria-roledescription",            // the role rewrite
+		"This diagram could not be drawn", // the note's own words
+		// A reader with scripts off gets the same named absence: the renderer
+		// writes it inside <noscript>, and the shared head hides the raw block.
+		`<noscript><p class="diagram-unavailable">`,
+		`<noscript><style>.mermaid{display:none}</style></noscript>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("served page missing %q", want)
+		}
+	}
+}
+
+func TestStaticAssetURLsCarryVersion(t *testing.T) {
+	// Static assets are cached immutably for a year, so the page must request
+	// them at a URL that changes when the bytes do, and the unversioned URL must
+	// not carry that promise.
+	dir := t.TempDir()
+	makeTestTutorial(t, dir, "asset-version", false)
+	srv := serve.NewServer(dir)
+
+	req := httptest.NewRequest(http.MethodGet, "/asset-version/", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /asset-version/ = %d, want %d", w.Code, http.StatusOK)
+	}
+	page := strings.ReplaceAll(w.Body.String(), `\/`, "/")
+	matches := regexp.MustCompile(`/_static/[a-zA-Z0-9._-]+\?v=([0-9a-f]+)`).FindAllStringSubmatch(page, -1)
+	if len(matches) == 0 {
+		t.Fatal("served page has no versioned /_static/ URL")
+	}
+	version := matches[0][1]
+	for _, m := range matches {
+		if m[1] != version {
+			t.Errorf("mixed asset versions in one page: %s and %s", version, m[1])
+		}
+	}
+	// The loader must upload the version, not a bare reference to the bundle.
+	if !strings.Contains(page, "/_static/agentic-mermaid.min.js?v="+version) {
+		t.Errorf("mermaid loader missing its versioned URL")
+	}
+
+	// The current version is immutable; the bare URL revalidates.
+	req = httptest.NewRequest(http.MethodGet, "/_static/agentic-mermaid.min.js?v="+version, nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Errorf("versioned asset Cache-Control = %q, want immutable", cc)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/_static/agentic-mermaid.min.js", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if cc := w.Header().Get("Cache-Control"); strings.Contains(cc, "immutable") {
+		t.Errorf("unversioned asset Cache-Control = %q, want no immutable promise", cc)
+	}
+}
+
+func TestCodeSnapshotPanel(t *testing.T) {
+	dir := t.TempDir()
+	makeSeriesTutorialWithParts(t, dir, "test-series", 3)
+	// A verify run saved code through part 2, then failed on part 3.
+	tags := filepath.Join(dir, "test-series", store.CodeDirName, ".git", "refs", "tags")
+	if err := os.MkdirAll(tags, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"part-01", "part-02"} {
+		if err := os.WriteFile(filepath.Join(tags, tag), []byte("abc\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", dir)
+	srv := serve.NewServer(dir)
+
+	get := func(part string) string {
+		req := httptest.NewRequest(http.MethodGet, "/test-series/"+part, nil)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", part, w.Code)
+		}
+		return articleHeader(t, w.Body.String())
+	}
+
+	repo := "~" + string(filepath.Separator) + filepath.Join("test-series", store.CodeDirName)
+
+	h1 := get("part-01.md")
+	if !strings.Contains(h1, `class="provenance code-snapshot"`) {
+		t.Fatalf("part-01 should show the code snapshot panel:\n%s", h1)
+	}
+	if !strings.Contains(h1, "git -C "+repo+" checkout part-01") {
+		t.Errorf("part-01 missing checkout command with home-abbreviated path:\n%s", h1)
+	}
+	if strings.Contains(h1, " diff ") {
+		t.Errorf("part-01 has no previous part, so no diff command:\n%s", h1)
+	}
+
+	h2 := get("part-02.md")
+	if !strings.Contains(h2, "git -C "+repo+" diff part-01 part-02") {
+		t.Errorf("part-02 missing diff command:\n%s", h2)
+	}
+
+	if h3 := get("part-03.md"); strings.Contains(h3, `class="provenance code-snapshot"`) {
+		t.Errorf("part-03 was never saved, so no panel:\n%s", h3)
+	}
+}
+
+func TestCodeSnapshotPanelAbsentWithoutSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	makeSeriesTutorialWithParts(t, dir, "test-series", 2)
+	srv := serve.NewServer(dir)
+	req := httptest.NewRequest(http.MethodGet, "/test-series/part-01.md", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if strings.Contains(w.Body.String(), `class="provenance code-snapshot"`) {
+		t.Error("no snapshot saved, so no panel expected")
+	}
+}
+
 func TestStaleBadgeRendersOnList(t *testing.T) {
 	dir := t.TempDir()
 	tutDir := filepath.Join(dir, "test-stale")
@@ -2254,7 +2643,7 @@ func TestStaleBadgeRendersOnList(t *testing.T) {
 	}
 
 	srv := serve.NewServer(dir)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/?view=attention", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 

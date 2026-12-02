@@ -13,7 +13,7 @@ import (
 )
 
 func TestResolveShowNameExplicitArgWins(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	got, err := resolveShowName([]string{"companion"}, "")
 	if err != nil {
 		t.Fatalf("resolveShowName: %v", err)
@@ -24,7 +24,7 @@ func TestResolveShowNameExplicitArgWins(t *testing.T) {
 }
 
 func TestResolveShowNameNoArgsUsesDefault(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	got, err := resolveShowName(nil, "")
 	if err != nil {
 		t.Fatalf("resolveShowName: %v", err)
@@ -36,7 +36,7 @@ func TestResolveShowNameNoArgsUsesDefault(t *testing.T) {
 
 func TestResolveShowNameTutorialVoice(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	writeTutorialWithVoice(t, home, "synth", "companion")
 
 	got, err := resolveShowName(nil, "synth")
@@ -50,7 +50,7 @@ func TestResolveShowNameTutorialVoice(t *testing.T) {
 
 func TestResolveShowNameTutorialWithoutVoiceFallsBack(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	writeTutorialWithVoice(t, home, "legacy", "") // pre-feature tutorial
 
 	got, err := resolveShowName(nil, "legacy")
@@ -63,7 +63,7 @@ func TestResolveShowNameTutorialWithoutVoiceFallsBack(t *testing.T) {
 }
 
 func TestVoiceShowCmdPrintsWrappedSpec(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	var out bytes.Buffer
 	voiceShowCmd.SetOut(&out)
 	t.Cleanup(func() { voiceShowCmd.SetOut(nil) })
@@ -76,20 +76,24 @@ func TestVoiceShowCmdPrintsWrappedSpec(t *testing.T) {
 }
 
 func TestVoiceSpecForStoreCapturesCustomBody(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	spec := []byte("---\nname: portable\ndescription: test voice\n---\n\n# Portable\n\nCustom body.\n")
 	if err := voice.Add("portable", spec); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	got := voiceSpecForStore("portable")
+	tut, err := store.Store(t.TempDir(), store.StoreOptions{Voice: "portable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tut.VoiceSpec
 	if strings.Contains(got, "description:") || !strings.Contains(got, "# Portable") {
-		t.Errorf("voiceSpecForStore() = %q, want frontmatter-free custom body", got)
+		t.Errorf("stored voice spec = %q, want frontmatter-free custom body", got)
 	}
 }
 
 func TestVoiceShowTutorialUsesSnapshotWhenCustomVoiceIsUnavailable(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home) // no custom voice is installed in this HOME
+	setHome(t, home) // no custom voice is installed in this HOME
 	tutDir := filepath.Join(home, ".lathe", "tutorials", "portable")
 	if err := os.MkdirAll(tutDir, 0755); err != nil {
 		t.Fatal(err)
@@ -120,7 +124,7 @@ func TestVoiceShowTutorialUsesSnapshotWhenCustomVoiceIsUnavailable(t *testing.T)
 }
 
 func TestVoiceRmResetsDefaultWhenRemovingTheDefault(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 
 	// Add a custom voice and make it the default.
 	spec := []byte("---\nname: temp\ndescription: t\n---\n# Temp\nbody\n")
@@ -149,7 +153,7 @@ func TestVoiceRmResetsDefaultWhenRemovingTheDefault(t *testing.T) {
 }
 
 func TestVoiceRmKeepsDefaultWhenRemovingOther(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 
 	if err := voice.Add("keep", []byte("---\nname: keep\n---\nx\n")); err != nil {
 		t.Fatalf("Add keep: %v", err)

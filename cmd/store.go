@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/devenjarvis/lathe/internal/store"
-	"github.com/devenjarvis/lathe/internal/voice"
 	"github.com/spf13/cobra"
 )
 
@@ -22,6 +21,7 @@ var (
 	storeTools      []string
 	storeVoice      string
 	storeModel      string
+	storeTitle      string
 )
 
 var storeCmd = &cobra.Command{
@@ -33,14 +33,10 @@ var storeCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		// Snapshot the selected spec with the tutorial. In particular, this makes
-		// custom voice disclosure portable to a server whose HOME does not carry
-		// the author's custom voice files. Resolution remains best-effort for
-		// compatibility with callers that only record a historical voice name.
-		voiceSpec := voiceSpecForStore(storeVoice)
 		tut, err := store.Store(args[0], store.StoreOptions{
+			Title:      storeTitle,
 			Tags:       splitTags(append(storeTags, storeTagsList...)),
-			Sources:    storeSources,
+			Sources:    parseSources(storeSources),
 			Repo:       storeRepo,
 			Branch:     storeBranch,
 			Kind:       kind,
@@ -48,7 +44,6 @@ var storeCmd = &cobra.Command{
 			RepoPath:   storeRepoPath,
 			Tools:      parseTools(storeTools),
 			Voice:      storeVoice,
-			VoiceSpec:  voiceSpec,
 			Model:      storeModel,
 		})
 		if err != nil {
@@ -76,30 +71,10 @@ var storeCmd = &cobra.Command{
 	},
 }
 
-// voiceSpecForStore returns the frontmatter-free body to snapshot alongside a
-// tutorial. Historical or otherwise unavailable names remain name-only instead
-// of making `lathe store` fail after the tutorial itself has already been made.
-func voiceSpecForStore(name string) string {
-	if name == "" {
-		return ""
-	}
-	v, err := voice.Resolve(name)
-	if err != nil {
-		return ""
-	}
-	return v.Body()
-}
-
 // splitTags flattens the repeatable --tag flag, also splitting any
 // comma-separated values so `--tags "a,b"` and `--tag a --tag b` both work.
 // Normalization (trim/lowercase/dedupe) happens in store.NormalizeTags.
-func splitTags(raw []string) []string {
-	var out []string
-	for _, r := range raw {
-		out = append(out, strings.Split(r, ",")...)
-	}
-	return out
-}
+func splitTags(raw []string) []string { return store.SplitTags(raw) }
 
 // parseTools turns repeatable `--tool name:version` values into store.Tools.
 // The split is on the first ":" only, so versions containing ":" survive; a
@@ -114,11 +89,31 @@ func parseTools(raw []string) []store.Tool {
 	return out
 }
 
+// parseSources turns repeatable `--source` values into research-trail entries.
+// A value is either a bare URL or "Title|URL" — the title becomes the
+// provenance link text on the reading page, the URL stays the link target.
+// Values that already start with a scheme are never split, so a stray "|" in a
+// URL can't quietly turn half of it into a title.
+func parseSources(raw []string) []store.Source {
+	var out []store.Source
+	for _, r := range raw {
+		title, url := "", r
+		if !strings.HasPrefix(strings.TrimSpace(r), "http") {
+			if t, u, ok := strings.Cut(r, "|"); ok {
+				title, url = t, u
+			}
+		}
+		out = append(out, store.Source{Title: strings.TrimSpace(title), URL: strings.TrimSpace(url)})
+	}
+	return out
+}
+
 func init() {
 	storeCmd.Flags().BoolVar(&withVerify, "verify", false, "print the command to verify after storing")
+	storeCmd.Flags().StringVar(&storeTitle, "title", "", "display title; defaults to the slug, title-cased")
 	storeCmd.Flags().StringArrayVar(&storeTags, "tag", nil, "tag to attach (repeatable; --tag also accepts comma-separated values)")
 	storeCmd.Flags().StringSliceVar(&storeTagsList, "tags", nil, "comma-separated tags (alias for repeated --tag)")
-	storeCmd.Flags().StringArrayVar(&storeSources, "source", nil, "URL consulted while researching the tutorial (repeatable; the research trail surfaced as provenance)")
+	storeCmd.Flags().StringArrayVar(&storeSources, "source", nil, "source consulted while researching the tutorial, as URL or \"Title|URL\" (repeatable; the research trail surfaced as provenance)")
 	storeCmd.Flags().StringVar(&storeRepo, "repo", "", "git remote the tutorial was written for (canonicalized to host/org/repo for grouping)")
 	storeCmd.Flags().StringVar(&storeBranch, "repo-branch", "", "branch the tutorial targets (only recorded when --repo is set)")
 	storeCmd.Flags().StringVar(&storeKind, "kind", "", "tutorial (default) or onboarding — an onboarding guide to an existing codebase")

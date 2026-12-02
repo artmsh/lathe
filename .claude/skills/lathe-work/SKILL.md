@@ -1,22 +1,32 @@
 ---
 name: lathe-work
-description: Run the Lathe worker loop so the web UI's Ask / Verify / Add-a-part buttons and its inline corrector drive work directly in this session instead of handing back a command to paste. Use when the user invokes /lathe-work (start it once per session while `lathe serve` is running). Works in any coding agent.
+description: Use when the user invokes /lathe-work while lathe serve is running to handle browser requests in their coding agent session, including inline corrections and checks of learner work.
 tags: [skill, lathe]
 ---
 
 # Lathe — Worker Loop
 
-Start a long-running loop that lets the `lathe serve` web UI drive Ask, Verify, Add-a-part and inline corrections **directly in this session**. With this loop running, the browser buttons enqueue a job and you pick it up here — no copy-paste of a `/lathe-*` command. Triggered by `/lathe-work`.
+Start a long-running loop that lets the `lathe serve` web UI dispatch requests to this interactive session. It handles Ask, Verify, Add a part, Check my work, new tutorials, shelf proposals, and inline corrections. Start it with `/lathe-work`.
 
-This is just **long-poll → do the model work → report → repeat**, so it works in *any* supported coding agent. The strict boundary still holds: **the binary never drives a model.** All model work runs here, in your normal interactive session — never via `-p` / headless. Verify runs the tutorial's code under exactly the same trust model as `/lathe-verify` does today (a fresh `mktemp -d`, your normal permissions).
+This loop claims jobs, applies the matching skill in your interactive session, and reports the result. Topic tutorial verification uses a fresh scratch directory under your normal permissions.
 
-When this loop is **not** running, the buttons fall back to today's copy-paste handoff — so starting it is purely additive.
+If `lathe serve` hosts an agent over ACP, it offers supported jobs to that agent first. This loop handles requests routed to the interactive worker, including onboarding guide questions, verification and extension, as well as inline corrections. When a request needs an interactive worker and none is connected, the reader gets a command to paste.
 
-**The "Check for drift" button on an onboarding guide is not a job.** Drift is a pure git computation with no model in it, so the server runs it in-process and answers the browser directly — there is no `drift` job type and this loop never sees one. That is deliberate, not an omission.
+The server runs **Check for drift** on an onboarding guide directly with git. The worker does not receive a drift job.
 
 ## Prerequisite
 
-`lathe serve` must be running (the loop talks to it via `~/.lathe/serve.json`). If `lathe work next` reports "no lathe server is running", tell the user to start `lathe serve` in another terminal, then start the loop.
+`lathe serve` must be running. With no server URL supplied, the CLI discovers the local server through `~/.lathe/serve.json`. If local discovery reports "no lathe server is running", tell the user to start `lathe serve` in another terminal.
+
+When the user starts `/lathe-work --server <url>`, use that base URL on **every** `lathe work` call, including calls made by sub-tasks. For example:
+
+```bash
+lathe work next --server https://lathe.lan
+lathe work answer <id> --answer - --server https://lathe.lan
+lathe work done <id> --server https://lathe.lan
+```
+
+Point the worker at the same library the server reads. If the library is outside `~/.lathe/tutorials` on the worker, set `LATHE_TUTORIALS_DIR` to its absolute path as seen by the worker. Carry the setting into the matching skill and any sub-task. The URL connects to the job queue. Jobs that read or write tutorial files need a shared or synced library, with write access for state changes. Shelf proposals also need the files beside the tutorials directory. Ensure durable writes are visible to the server before reporting completion. Jobs that use a source checkout or workspace also need access to those paths.
 
 ## The loop
 
@@ -28,10 +38,10 @@ Repeat until the user stops you (Ctrl-C, "stop the worker", or closing the sessi
    ```
    This long-polls (~50s) and prints **either** `no task` **or** a single JSON object like:
    ```json
-   {"id":"7","type":"verify","slug":"digital-synth-zig","part":"part-02.md","question":"…","guidance":"…","excerpt":"…","note":"…","state":"claimed"}
+   {"id":"7","type":"correct","slug":"digital-synth-zig","part":"part-02.md","excerpt":"…","note":"…","state":"claimed"}
    ```
-   - If it prints `no task`, **loop back to step 1 immediately** — that's just an idle long-poll, not an error.
-   - Otherwise parse the JSON and note `id`, `type`, `slug`, and (depending on type) `part`/`question`/`guidance`/`excerpt`/`note`.
+   - If it prints `no task`, loop back to step 1 immediately. The long-poll was idle.
+   - Otherwise parse the JSON and read `id`, `type`, `slug`, and the fields relevant to the job: `part`, `question`, `guidance`, `path`, `command`, `excerpt`, and `note`.
 
 2. **Dispatch on `type`**, applying the existing protocol as the source of truth — don't duplicate or paraphrase it, *apply* it:
 
@@ -41,6 +51,21 @@ Repeat until the user stops you (Ctrl-C, "stop the worker", or closing the sessi
      ```
 
    - **`extend`** → apply the **`/lathe-extend`** protocol against `slug`, passing `guidance` (when present) as the guidance for where the new part should go. It does the full reserve → write → `lathe extend-commit` handshake. When it finishes, close the job:
+     ```bash
+     lathe work done <id>
+     ```
+
+   - **`check`** → apply the **`/lathe-check`** protocol against `slug` / `part`, with `path` as the learner's workspace (copy it to a scratch dir; never change it). It records the hint ladder via `lathe check-result`, which the browser picks up. When it finishes, close the job:
+     ```bash
+     lathe work done <id>
+     ```
+
+   - **`new`** → the reader asked for a new tutorial from the web UI. Its `command` field is the full `/lathe <topic> …` invocation, with the reader's pre-answered inputs as flags (`--level`, `--voice`, `--workspace`, `--tool`, `--repo`); `slug` is empty. Apply the **`/lathe`** protocol to `command` exactly as if the user had typed it (its "Pre-answered inputs" section says which questions the flags answer — ask the rest here, in this session). It picks the slug, writes Part 1, and stores it with `lathe store`. When it finishes, close the job:
+     ```bash
+     lathe work done <id>
+     ```
+
+   - **`shelf`** → the reader asked your agent to file the library from the web UI ("Sort my shelves…" in Settings, or a shelf's split banner). Its `command` field is `/lathe-shelf sort` or `/lathe-shelf split <shelf-id>`. Apply the **`/lathe-shelf`** protocol to it: it only *records proposals* (`lathe shelf propose` / `propose-split`) for the reader to review; it moves nothing. When it finishes, close the job:
      ```bash
      lathe work done <id>
      ```
@@ -75,10 +100,10 @@ This loop is long-running and each job is independent — nothing carries over f
 ## Boundaries
 
 - **Reuse the protocols, don't reinvent them.** Each job type is just "run the matching `/lathe-*` skill, then report." All the real rules (read-only verify, the extend handshake, grounded ask answers) live in those skills and win on any conflict.
-- **Always close the job.** `verify`/`extend` → `lathe work done <id>`; `ask` → `lathe work answer <id> --answer -` (which closes it); `correct` → `lathe work answer <id> --answer -` with a one-line report (the part edit is already durable via `lathe correct-commit`; the report is what the reader sees, including when nothing was changed). A job left open ties up the browser until the server's reclaim timeout.
+- **Always close the job.** Use `lathe work done <id>` for `verify`, `extend`, `check`, `new`, and `shelf`. Use `lathe work answer <id> --answer -` for `ask` or `correct`. For a correction, send a one-line report even when the part stayed unchanged. A job left open ties up the browser until the server's reclaim timeout.
 - **Interactive session only.** Never shell out to `-p` / headless to do the work — that's the metered path this whole design avoids.
 - **Sequential or concurrent — match your harness.** Without background sub-tasks, finish and report each job before claiming the next. With them, several jobs may be in flight at once; that's fine and keeps presence fresh. Concurrency is safe: the server rejects a second verify/extend on a tutorial that's already verifying/extending, so two jobs can't collide on the same `slug`, and ask jobs are read-only.
 
 ## Stop
 
-Stop the loop when the user asks (or close the session). Stopping is safe: the buttons revert to the copy-paste handoff, and any job already claimed but not closed is re-queued by the server after its reclaim timeout.
+Stop the loop when the user asks (or close the session). Stopping is safe: requests that need a worker revert to the copy-paste handoff, and the server re-queues unfinished claims after the reclaim timeout.

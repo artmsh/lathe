@@ -6,7 +6,7 @@
 }:
 pkgs.mkShell {
   packages = [
-    (pkgs.go_1_25 or pkgs.go)
+    (pkgs.go_1_26 or pkgs.go)
     pkgs.mage
     pkgs.golangci-lint
     pkgs.git

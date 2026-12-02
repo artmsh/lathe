@@ -78,7 +78,7 @@ const dbgPort = await freePort();
 const profile = join(home, 'chrome-profile');
 
 const serve = spawn(LATHE, ['serve', '--port', String(port), '--no-open'], {
-  env: {...process.env, HOME: home},
+  env: {...process.env, HOME: home, LATHE_TUTORIALS_DIR: join(home, '.lathe', 'tutorials')},
   stdio: 'ignore',
 });
 const chrome = spawn(chromePath(), [
@@ -322,7 +322,7 @@ try {
   // tests and to the reader; it is not invisible here.
   await goto(`${base}/${SLUG}/${PART}`);
   const saved = await evaluate(`(async () => {
-    document.getElementById('saveProgressButton').click();
+    document.querySelector('.progress-button[data-progress-save]').click();
     for (let i = 0; i < 40; i++) {
       const t = document.getElementById('progressStatus').textContent;
       if (t) return t;

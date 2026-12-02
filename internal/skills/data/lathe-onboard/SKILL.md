@@ -191,7 +191,7 @@ Aim for one that is a five-minute read-only scavenger hunt, two that are small r
 
 Write to `/tmp/lathe-<slug>/`, exactly as the `lathe` skill says. Slug names the repo and the guide, e.g. `/tmp/lathe-lathe-onboarding/` → slug `lathe-onboarding`. Always `part-01.md`, one file, never `index.md`, never multiple parts.
 
-**Never write into `~/.lathe/` directly** — `lathe store` is the only way content enters the library.
+Put the guide into the library through `lathe store`, which uses `LATHE_TUTORIALS_DIR` when set and `~/.lathe/tutorials` otherwise.
 
 ## After writing
 
@@ -255,7 +255,7 @@ Then tell the user:
 
 ## Boundaries
 
-- **Write exactly one file**, `part-01.md`, into `/tmp/lathe-<slug>/`. Never touch `~/.lathe/`.
+- **Write exactly one file**, `part-01.md`, into `/tmp/lathe-<slug>/`. Leave library writes to Lathe.
 - **Never modify the repository you are documenting.** Reconnaissance is read-only plus running the project's own build and test commands. No commits, no branches, no edits, no `git stash` without asking.
 - **Never invent code.** See "The hard invariant".
 - **`--repo-commit` at store time is the initial pin.** Re-pinning afterwards belongs to `/lathe-verify` alone.
